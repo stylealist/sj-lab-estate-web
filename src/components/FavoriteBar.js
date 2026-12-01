@@ -48,6 +48,8 @@ function FavoriteBar({
   targetReady,
   areas,
   defaultPyeong,
+  // 형제(임장 기록)가 무언가를 저장하면 올라간다 — 그때 별 상태를 다시 읽는다(2026-12-01)
+  reloadKey,
   onChanged,
 }) {
   const enabled = memberReady && isLoggedIn();
@@ -86,8 +88,13 @@ function FavoriteBar({
   */
   const [confirmDrop, setConfirmDrop] = useState(false);
 
-  // 관심 단지라야 목표가를 붙일 곳이 있다(서버도 담지 않은 단지는 거절한다)
-  const canTarget = targetReady && favorite;
+  /*
+    **담기 전에도 보인다**(2026-12-02 사용자 요청). 종전에는 관심 단지라야 목표가 단추가
+    나왔는데, 담지 않은 단지에서는 **그런 기능이 있는 줄도 모르고** 지나갔다.
+    금액을 적으면 서버가 관심에도 함께 담으므로(2026-12-01) 붙일 곳이 없는 일은 없다 —
+    메모·임장과 같은 규칙이다.
+  */
+  const canTarget = targetReady;
   const hit = Number(target && target.target_hit_count) > 0;
 
 
@@ -126,7 +133,7 @@ function FavoriteBar({
     return () => {
       alive = false;
     };
-  }, [enabled, aptSeq, propertyType, umdNm, aptNm, targetReady]);
+  }, [enabled, aptSeq, propertyType, umdNm, aptNm, targetReady, reloadKey]);
 
 
   /*
@@ -234,7 +241,18 @@ function FavoriteBar({
           const text = (row && row.note) || "";
           setSavedNote(text);
           setNote(text);
-          setMessage(text ? "메모를 저장했습니다." : "메모를 지웠습니다.");
+          /*
+            **적으면 관심에 함께 담긴다**(2026-12-01, 서버가 담는다). 별을 바로 켜 주지 않으면
+            "담겼다" 는 사실이 화면에 안 보여, 다음에 열었을 때 담겨 있는 것이 뜬금없다.
+          */
+          if (row && row.favorite_added) setFavorite(true);
+          setMessage(
+            text
+              ? row && row.favorite_added
+                ? "메모를 저장하고 관심 단지에 담았습니다."
+                : "메모를 저장했습니다."
+              : "메모를 지웠습니다."
+          );
           if (close) setOpenNote(false);
           if (onChanged) onChanged();
         })
@@ -262,6 +280,11 @@ function FavoriteBar({
             setMessage("목표가를 지웠습니다.");
           } else {
             setTarget({ ...row, target_hit_count: 0 });
+            /*
+              목표가는 **관심 단지 행에 붙는** 값이라, 저장됐다면 이미 담긴 것이다
+              (담지 않았으면 서버가 담는다 — 2026-12-01). 별을 바로 켜 둔다.
+            */
+            setFavorite(true);
             setMessage("목표가를 정했습니다. 다음 거래부터 알려 드립니다.");
           }
           setOpenTarget(false);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { colors } from "../theme";
 import {
   fetchComplexDetail,
@@ -61,6 +61,16 @@ function ComplexDetail({
   onMemberChanged,
 }) {
   const [detail, setDetail] = useState(null);
+  /*
+    메모·임장·목표가를 남기면 **서버가 관심에도 담는다**(2026-12-01). 임장 창은 관심 단추와
+    형제라 서로의 상태를 모르므로, 무언가 저장되면 이 값을 올려 **관심 단추가 다시 읽게** 한다.
+  */
+  const [memberBump, setMemberBump] = useState(0);
+  const handleMemberChanged = useCallback(() => {
+    setMemberBump((prev) => prev + 1);
+    if (onMemberChanged) onMemberChanged();
+  }, [onMemberChanged]);
+
   const [pyeong, setPyeong] = useState(null);
   const [mode, setMode] = useState("trade"); // trade | rent
   // 기간을 화면에서 고른 범위로 볼지, 전체 기록으로 볼지
@@ -215,7 +225,8 @@ function ComplexDetail({
             targetReady={targetReady}
             areas={areas}
             defaultPyeong={pyeong}
-            onChanged={onMemberChanged}
+            reloadKey={memberBump}
+            onChanged={handleMemberChanged}
           />
           {/*
             임장 체크리스트도 **같은 줄**에 둔다(2026-12-01 사용자 지적: "평수랑 같이 나오니까
@@ -227,7 +238,7 @@ function ComplexDetail({
             aptSeq={aptSeq}
             reviewReady={reviewReady}
             fileReady={reviewFileReady}
-            onChanged={onMemberChanged}
+            onChanged={handleMemberChanged}
           />
           <button
             type="button"
