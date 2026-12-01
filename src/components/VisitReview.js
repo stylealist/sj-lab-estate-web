@@ -1,0 +1,874 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  deleteReview,
+  deleteReviewFile,
+  fetchReview,
+  fetchReviewFileBlob,
+  isLoggedIn,
+  saveReview,
+  uploadReviewFile,
+} from "../api";
+import { colors, input, primaryButton } from "../theme";
+
+/*
+  임장 체크리스트(2026-12-01).
+
+  **왜 점수인가** — 메모(`estate_note`)는 자유 글이라 **단지끼리 비교가 안 된다.**
+  "주차 빡빡함" 과 "역까지 7분" 을 나란히 놓아도 어느 쪽이 나은지 읽히지 않는다.
+  점수를 붙이면 비교 창(`ComplexCompare.js`)에서 가격 옆에 그대로 놓을 수 있다 —
+  **공공데이터(객관) 옆에 내가 가 보고 매긴 것(주관)** 이 서는 것이 이 기능의 전부다.
+
+  **머리말에 단추로 선다**(2026-12-01 사용자 지적: "평수랑 같이 나오니까 잘 안 보여").
+  처음에는 본문 맨 위에 한 줄 막대였는데, 바로 아래 평형 조각들과 **같은 줄처럼 보여**
+  묻혔다. 관심·메모·목표가와 같은 자리(제목 줄)에 두고 눌러서 쪽지로 펼친다.
+
+  **안 매긴 항목은 비워 둔다(0 이 아니다).** 0 으로 두면 "최악" 과 "안 봤음" 이 같은 값이
+  되어 평균이 깎인다. 같은 별을 다시 누르면 지워진다.
+
+  **사진·동영상을 붙인다**(2026-12-01 사용자 요청). 점수와 한 줄평만으로는 나중에 기억이
+  안 난다 — "주차 빡빡함" 이 어느 정도였는지는 사진 한 장이 글 열 줄보다 빠르다.
+*/
+
+export const REVIEW_ITEMS = [
+  { key: "score_traffic", label: "교통" },
+  { key: "score_school", label: "학군" },
+  { key: "score_quiet", label: "소음" },
+  { key: "score_manage", label: "관리" },
+];
+
+const PHOTO_MAX_MB = 10;
+const VIDEO_MAX_MB = 30;
+
+/** 별 다섯 개. 점수가 없으면 빈 별, 있으면 그만큼 채운다. */
+export function Stars({ value, size }) {
+  const score = Number(value) || 0;
+  return (
+    <span style={{ fontSize: size || "0.8rem", letterSpacing: "0.02em", color: colors.warn }}>
+      {"★★★★★".slice(0, score)}
+      <span style={{ color: colors.textFaint }}>{"☆☆☆☆☆".slice(0, 5 - score)}</span>
+    </span>
+  );
+}
+
+const blankDraft = () => ({
+  score_traffic: 0,
+  score_school: 0,
+  score_quiet: 0,
+  score_manage: 0,
+  visit_date: "",
+  remark: "",
+});
+
+function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [row, setRow] = useState(null);
+  const [draft, setDraft] = useState(blankDraft);
+  const [files, setFiles] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [busyFile, setBusyFile] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmDrop, setConfirmDrop] = useState(false);
+  // 크게 보고 있는 첨부(2026-12-01 사용자 지적: "사진이 너무 작아서 보이질 않아")
+  const [viewing, setViewing] = useState(null);
+  const rootRef = useRef(null);
+  const photoInputRef = useRef(null);
+  const videoInputRef = useRef(null);
+
+  const enabled = reviewReady && Boolean(aptSeq) && isLoggedIn();
+
+  const applyRow = useCallback((data) => {
+    const saved = data && data.saved;
+    setRow(saved ? data : null);
+    setFiles((data && data.files) || []);
+    const base = blankDraft();
+    if (saved) {
+      REVIEW_ITEMS.forEach((item) => {
+        base[item.key] = Number(data[item.key]) || 0;
+      });
+      base.visit_date = data.visit_date || "";
+      base.remark = data.remark || "";
+    }
+    setDraft(base);
+  }, []);
+
+  // 단지를 바꾸면 쪽지를 닫고 그 단지의 기록을 읽어 둔다(단추에 평균을 보이려면 필요하다)
+  useEffect(() => {
+    setOpen(false);
+    setError("");
+    setConfirmDrop(false);
+    if (!enabled) {
+      setRow(null);
+      setFiles([]);
+      return undefined;
+    }
+    let alive = true;
+    fetchReview(aptSeq)
+      .then((data) => {
+        if (alive) applyRow(data);
+      })
+      .catch(() => {
+        if (alive) {
+          setRow(null);
+          setFiles([]);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [aptSeq, enabled, applyRow]);
+
+  /*
+    **Esc 로 닫는다.** 바탕을 누르는 쪽은 모달이 직접 받는다(`backStyle` 의 `onMouseDown`) —
+    종전처럼 document 에서 "쪽지 바깥" 을 감시하면, 모달이 `document.body` 로 나가 있어
+    **별을 누르는 것까지 바깥으로 읽혀 바로 닫힌다.**
+
+    큰 창(사진 크게 보기)이 떠 있으면 Esc 는 그쪽이 먼저 받는다 — 한 번에 둘 다 닫히면
+    사진을 다시 열기 번거롭다.
+  */
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => {
+      if (event.key === "Escape" && !viewing) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, viewing]);
+
+  if (!enabled) return null;
+
+  const setScore = (key, score) => {
+    // 같은 별을 다시 누르면 지운다 — "잘못 눌렀다" 를 되돌릴 길이 있어야 한다
+    setDraft((prev) => ({ ...prev, [key]: prev[key] === score ? 0 : score }));
+  };
+
+  const submit = () => {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    saveReview(aptSeq, draft, propertyType)
+      .then((data) => {
+        applyRow(data);
+        setOpen(false);
+        if (onChanged) onChanged();
+      })
+      .catch((e) => setError((e && e.message) || "저장하지 못했습니다."))
+      .finally(() => setSaving(false));
+  };
+
+  const remove = () => {
+    if (saving) return;
+    setSaving(true);
+    deleteReview(aptSeq)
+      .then(() => {
+        setRow(null);
+        setFiles([]);
+        setDraft(blankDraft());
+        setOpen(false);
+        setConfirmDrop(false);
+        if (onChanged) onChanged();
+      })
+      .catch((e) => setError((e && e.message) || "지우지 못했습니다."))
+      .finally(() => setSaving(false));
+  };
+
+  const pickFile = (kind) => (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = ""; // 같은 파일을 다시 고를 수 있게 비운다
+    if (!file) return;
+    const maxMb = kind === "VIDEO" ? VIDEO_MAX_MB : PHOTO_MAX_MB;
+    // **보내기 전에 한 번 거른다** — 30MB 를 올려 보내고 나서 거절당하면 기다린 시간이 아깝다
+    if (file.size > maxMb * 1024 * 1024) {
+      setError(`${kind === "VIDEO" ? "동영상" : "사진"}은 ${maxMb}MB까지 올릴 수 있습니다.`);
+      return;
+    }
+    setBusyFile(true);
+    setError("");
+    uploadReviewFile(aptSeq, kind, file)
+      .then((saved) => {
+        setFiles((prev) => prev.concat(saved));
+        if (onChanged) onChanged();
+      })
+      .catch((e) => setError((e && e.message) || "올리지 못했습니다."))
+      .finally(() => setBusyFile(false));
+  };
+
+  const dropFile = (fileId) => {
+    setBusyFile(true);
+    deleteReviewFile(aptSeq, fileId)
+      .then(() => {
+        setFiles((prev) => prev.filter((f) => String(f.file_id) !== String(fileId)));
+        if (onChanged) onChanged();
+      })
+      .catch((e) => setError((e && e.message) || "지우지 못했습니다."))
+      .finally(() => setBusyFile(false));
+  };
+
+  const photos = files.filter((f) => f.kind === "PHOTO");
+  const videos = files.filter((f) => f.kind === "VIDEO");
+  const avg = row && row.score_avg != null ? Number(row.score_avg) : null;
+
+  return (
+    <div style={rootStyle} ref={rootRef}>
+      <button
+        type="button"
+        style={row || files.length > 0 ? buttonOnStyle : buttonStyle}
+        onClick={() => setOpen((prev) => !prev)}
+        title={
+          avg != null || files.length > 0
+            ? `임장 기록 — ${avg != null ? `평균 ★${avg.toFixed(1)}` : "점수 없음"}` +
+              (files.length > 0 ? ` · 사진·동영상 ${files.length}개` : "")
+            : "임장 체크리스트 — 가 보고 느낀 점을 점수로"
+        }
+        aria-label="임장 체크리스트"
+        aria-expanded={open}
+      >
+        {/*
+          **아이콘만 둔다**(2026-12-01). 처음에는 "📋 ★4.0 📎1" 처럼 적었는데, 머리말에 단추가
+          넷이 되자 **제목 칸이 눌려 단지 이름·면적이 서너 줄로 쪼개졌다**(사용자 지적:
+          "사진을 추가하면 왼쪽 서치바의 UI가 망가져" — 첨부 개수까지 붙으면서 더 벌어졌다).
+          관심(★)을 아이콘만으로 바꾼 것과 같은 판단이다. 점수·첨부 개수는 **설명(title)** 과
+          쪽지 안에서 본다. 기록이 있으면 모서리에 **점**만 찍어 "뭔가 적어 뒀다"를 알린다.
+        */}
+        <span style={iconStyle} aria-hidden="true">
+          📋
+        </span>
+        {(row || files.length > 0) && <span style={dotStyle} aria-hidden="true" />}
+      </button>
+
+      {/*
+        **화면 가운데 모달이다**(2026-12-01 사용자 지적: "임장 팝업이 너무 왼쪽에 몰려 있어").
+        종전에는 단추 밑에 붙는 쪽지라 **패널 폭(420px)에 갇혔다** — 사진을 키울 자리가 없었다.
+        가운데로 내보내니 폭이 생겨 사진이 두 배 넘게 커진다.
+
+        `document.body` 로 내보내야 한다 — 왼쪽 패널이 접고 펴는 데 쓰는 `transform` 이
+        그 안의 `position: fixed` 를 가두는 기준이 된다(비교 창·크게 보기에서 겪은 함정).
+      */}
+      {open &&
+        createPortal(
+          <div
+            style={backStyle}
+            role="dialog"
+            aria-modal="true"
+            aria-label="임장 체크리스트"
+            onMouseDown={(event) => {
+              // 바탕을 누르면 닫는다. 안쪽에서 시작한 누름은 무시한다(글자 끌기 중에 닫히지 않게)
+              if (event.target === event.currentTarget) setOpen(false);
+            }}
+          >
+            <div style={sheetStyle}>
+              <div style={popHeadStyle}>
+                <span style={popTitleRowStyle}>
+                  임장 체크리스트
+                  <button
+                    type="button"
+                    style={sheetCloseStyle}
+                    onClick={() => setOpen(false)}
+                    aria-label="닫기"
+                  >
+                    ✕
+                  </button>
+                </span>
+                <span style={popHintStyle}>안 본 항목은 비워 두세요 · 소음은 조용할수록 높게</span>
+              </div>
+
+          {REVIEW_ITEMS.map((item) => (
+            <div key={item.key} style={rowStyle}>
+              <span style={rowLabelStyle}>{item.label}</span>
+              <span style={starRowStyle}>
+                {[1, 2, 3, 4, 5].map((score) => (
+                  <button
+                    key={score}
+                    type="button"
+                    style={draft[item.key] >= score ? starOnStyle : starOffStyle}
+                    onClick={() => setScore(item.key, score)}
+                    aria-label={`${item.label} ${score}점`}
+                    title={draft[item.key] === score ? "다시 누르면 지웁니다" : `${score}점`}
+                  >
+                    ★
+                  </button>
+                ))}
+              </span>
+            </div>
+          ))}
+
+          <div style={rowStyle}>
+            <span style={rowLabelStyle}>다녀온 날</span>
+            <input
+              type="date"
+              style={dateStyle}
+              value={draft.visit_date}
+              onChange={(event) => setDraft((prev) => ({ ...prev, visit_date: event.target.value }))}
+            />
+          </div>
+
+          <textarea
+            style={remarkStyle}
+            value={draft.remark}
+            maxLength={300}
+            rows={2}
+            placeholder="한 줄평 (예: 주차 빡빡함, 초등학교 길 건너)"
+            onChange={(event) => setDraft((prev) => ({ ...prev, remark: event.target.value }))}
+          />
+
+          {/*
+            사진·동영상(2026-12-01). 표가 없으면 이 영역만 사라진다.
+            **올리기는 바로 보낸다**(저장 단추를 기다리지 않는다) — 점수는 고치다 말 수 있지만
+            파일은 "골랐다 = 올리겠다" 라서, 저장을 눌러야 올라가면 고른 뒤 닫았을 때 사라진다.
+          */}
+          {fileReady && (
+            <div style={fileBoxStyle}>
+              <div style={fileHeadStyle}>
+                <span>사진·동영상</span>
+                <span style={fileHintStyle}>
+                  사진 {PHOTO_MAX_MB}MB · 동영상 {VIDEO_MAX_MB}MB까지
+                </span>
+              </div>
+
+              {files.length > 0 && (
+                <div style={thumbRowStyle}>
+                  {photos.concat(videos).map((file) => (
+                    <FileThumb
+                      key={file.file_id}
+                      aptSeq={aptSeq}
+                      file={file}
+                      onDrop={dropFile}
+                      onOpen={() => setViewing(file)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div style={fileActionStyle}>
+                <button
+                  type="button"
+                  style={fileButtonStyle}
+                  disabled={busyFile || photos.length >= 10}
+                  onClick={() => photoInputRef.current && photoInputRef.current.click()}
+                >
+                  사진 추가 ({photos.length}/10)
+                </button>
+                <button
+                  type="button"
+                  style={fileButtonStyle}
+                  disabled={busyFile || videos.length >= 2}
+                  onClick={() => videoInputRef.current && videoInputRef.current.click()}
+                >
+                  동영상 추가 ({videos.length}/2)
+                </button>
+              </div>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style={{ display: "none" }}
+                onChange={pickFile("PHOTO")}
+              />
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/mp4,video/webm"
+                style={{ display: "none" }}
+                onChange={pickFile("VIDEO")}
+              />
+              {busyFile && <p style={busyStyle}>올리는 중…</p>}
+            </div>
+          )}
+
+          {error && <p style={errorStyle}>{error}</p>}
+
+          {confirmDrop ? (
+            <div style={confirmStyle}>
+              점수·한 줄평과 <b>사진 {files.length}개</b>가 함께 지워집니다.
+              <div style={actionRowStyle}>
+                <span style={{ flex: 1 }} />
+                <button type="button" style={cancelStyle} onClick={() => setConfirmDrop(false)}>
+                  그대로 두기
+                </button>
+                <button type="button" style={removeStyle} onClick={remove} disabled={saving}>
+                  지우기
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={actionRowStyle}>
+              {(row || files.length > 0) && (
+                <button
+                  type="button"
+                  style={removeStyle}
+                  onClick={() => setConfirmDrop(true)}
+                  disabled={saving}
+                >
+                  지우기
+                </button>
+              )}
+              <span style={{ flex: 1 }} />
+              <button type="button" style={cancelStyle} onClick={() => setOpen(false)} disabled={saving}>
+                닫기
+              </button>
+              <button type="button" style={saveStyle} onClick={submit} disabled={saving}>
+                {saving ? "저장 중…" : "저장"}
+              </button>
+            </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {viewing && (
+        <FileViewer aptSeq={aptSeq} file={viewing} onClose={() => setViewing(null)} />
+      )}
+    </div>
+  );
+}
+
+/*
+  첨부 한 개. **주소를 그대로 쓰지 않고 받아서 blob 주소를 만든다** — 내 것만 볼 수 있어야
+  해서 토큰이 필요한데 `<img src>` 에는 헤더를 붙일 수 없다. 주소에 토큰을 실으면 기록에 남는다.
+  만든 blob 주소는 **반드시 돌려준다**(`revokeObjectURL`) — 안 그러면 쪽지를 여닫을 때마다
+  메모리에 쌓인다.
+*/
+function FileThumb({ aptSeq, file, onDrop, onOpen }) {
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let made = "";
+    fetchReviewFileBlob(aptSeq, file.file_id)
+      .then((blob) => {
+        if (!alive) return;
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [aptSeq, file.file_id]);
+
+  const isVideo = file.kind === "VIDEO";
+  return (
+    <div style={thumbStyle} title={`${file.file_name} · ${Math.round((file.file_size || 0) / 1024)}KB`}>
+      {failed ? (
+        <span style={thumbFailStyle}>못 불러옴</span>
+      ) : !url ? (
+        <span style={thumbFailStyle}>불러오는 중…</span>
+      ) : (
+        /*
+          **누르면 크게 본다**(2026-12-01). 작은 칸에서는 무엇을 찍었는지 알아볼 수 없다.
+          동영상도 여기서는 틀지 않고(작은 칸에서 보는 영상은 의미가 없다) 첫 화면만
+          보여 준 뒤 큰 창에서 재생한다.
+        */
+        <button type="button" style={thumbOpenStyle} onClick={onOpen} title="크게 보기">
+          {isVideo ? (
+            <>
+              <video src={url} style={thumbMediaStyle} preload="metadata" muted />
+              <span style={playStyle}>▶</span>
+            </>
+          ) : (
+            <img src={url} alt={file.file_name} style={thumbMediaStyle} />
+          )}
+        </button>
+      )}
+      <button
+        type="button"
+        style={thumbDropStyle}
+        onClick={() => onDrop(file.file_id)}
+        aria-label="이 첨부 지우기"
+        title="이 첨부 지우기"
+      >
+        ✕
+      </button>
+    </div>
+  );
+}
+
+/*
+  크게 보기. **화면 한가운데에 띄우려면 `document.body` 로 내보내야 한다** — 왼쪽 패널이
+  접고 펴는 데 `transform` 을 쓰는데, transform 이 걸린 요소는 그 안의 `position: fixed` 를
+  가두는 기준이 된다(비교 창에서 겪은 것과 같은 함정).
+*/
+function FileViewer({ aptSeq, file, onClose }) {
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let made = "";
+    fetchReviewFileBlob(aptSeq, file.file_id)
+      .then((blob) => {
+        if (!alive) return;
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [aptSeq, file.file_id]);
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div style={viewerBackStyle} role="dialog" aria-modal="true" onClick={onClose}>
+      <div style={viewerBodyStyle} onClick={(event) => event.stopPropagation()}>
+        <div style={viewerHeadStyle}>
+          <span style={viewerNameStyle}>{file.file_name}</span>
+          <span style={viewerSizeStyle}>
+            {Math.round((file.file_size || 0) / 1024 / 1024 * 10) / 10}MB
+          </span>
+          <button type="button" style={viewerCloseStyle} onClick={onClose} aria-label="닫기">
+            ✕
+          </button>
+        </div>
+        {failed ? (
+          <p style={viewerMsgStyle}>불러오지 못했습니다.</p>
+        ) : !url ? (
+          <p style={viewerMsgStyle}>불러오는 중…</p>
+        ) : file.kind === "VIDEO" ? (
+          <video src={url} style={viewerMediaStyle} controls autoPlay />
+        ) : (
+          <img src={url} alt={file.file_name} style={viewerMediaStyle} />
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// ── 스타일 ─────────────────────────────────────────────────────────────────
+
+const rootStyle = { position: "relative", display: "inline-flex", flexShrink: 0 };
+
+/* 관심·메모·목표가 단추와 **같은 모양**이다(같은 줄에 서므로 달라 보이면 안 된다). */
+const buttonStyle = {
+  position: "relative",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "0.22rem",
+  height: "26px",
+  width: "28px",
+  padding: 0,
+  borderRadius: "999px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raised,
+  color: colors.text,
+  fontSize: "0.76rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+};
+
+const buttonOnStyle = {
+  ...buttonStyle,
+  background: colors.warnSoft,
+  // `border` 를 통째로 다시 적는다 — `borderColor` 만 더하면 리액트가 섞였다고 경고한다
+  border: `1px solid ${colors.warnLine}`,
+};
+
+const iconStyle = { fontSize: "0.86rem", lineHeight: 1 };
+
+/** 기록이 있다는 점. 메모 단추의 점과 같은 모양이라 뜻이 바로 읽힌다. */
+const dotStyle = {
+  position: "absolute",
+  top: "2px",
+  right: "3px",
+  width: "5px",
+  height: "5px",
+  borderRadius: "999px",
+  background: colors.warn,
+};
+
+const backStyle = {
+  position: "fixed",
+  inset: 0,
+  // 헤더(1000·1001)보다 위. 크게 보기(1100)는 이보다 더 위다.
+  zIndex: 1050,
+  background: "rgba(4, 9, 20, 0.62)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: "1rem",
+};
+
+const sheetStyle = {
+  width: "min(720px, 94vw)",
+  maxHeight: "90vh",
+  overflowY: "auto",
+  boxSizing: "border-box",
+  padding: "1rem 1.1rem 1.1rem",
+  borderRadius: "14px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.surfaceSolid,
+  boxShadow: colors.shadow,
+};
+
+const sheetCloseStyle = {
+  marginLeft: "auto",
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textFaint,
+  borderRadius: "999px",
+  width: "26px",
+  height: "26px",
+  fontSize: "0.76rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const popTitleRowStyle = { display: "flex", alignItems: "center", gap: "0.5rem" };
+
+const popHeadStyle = {
+  fontSize: "0.95rem",
+  fontWeight: 700,
+  color: colors.text,
+  marginBottom: "0.45rem",
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.1rem",
+};
+const popHintStyle = { fontSize: "0.74rem", fontWeight: 400, color: colors.textFaint };
+
+const rowStyle = { display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.1rem 0" };
+const rowLabelStyle = {
+  width: "5rem",
+  flexShrink: 0,
+  fontSize: "0.85rem",
+  color: colors.textSoft,
+  whiteSpace: "nowrap",
+};
+const starRowStyle = { display: "flex", gap: "0.05rem" };
+
+const starBase = {
+  border: "none",
+  background: "transparent",
+  fontFamily: "inherit",
+  fontSize: "1.3rem",
+  lineHeight: 1,
+  padding: "0.12rem 0.12rem",
+  cursor: "pointer",
+};
+const starOnStyle = { ...starBase, color: colors.warn };
+const starOffStyle = { ...starBase, color: colors.textFaint, opacity: 0.45 };
+
+const dateStyle = { ...input, width: "11rem", padding: "0.35rem 0.5rem", fontSize: "0.85rem" };
+
+const remarkStyle = {
+  ...input,
+  width: "100%",
+  marginTop: "0.4rem",
+  padding: "0.5rem 0.6rem",
+  fontSize: "0.85rem",
+  resize: "vertical",
+  boxSizing: "border-box",
+};
+
+const fileBoxStyle = {
+  marginTop: "0.5rem",
+  paddingTop: "0.5rem",
+  borderTop: `1px solid ${colors.line}`,
+};
+const fileHeadStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  justifyContent: "space-between",
+  gap: "0.4rem",
+  fontSize: "0.85rem",
+  fontWeight: 600,
+  color: colors.textSoft,
+  marginBottom: "0.45rem",
+};
+const fileHintStyle = { fontSize: "0.74rem", fontWeight: 400, color: colors.textFaint };
+
+/*
+  **모달이 되면서 사진을 크게 쓴다**(2026-12-01). 78×58 → 132×99 → 176×132 로 키웠는데도
+  "아직도 작게 보인다" 고 하셨다 — 쪽지였을 때는 **패널 폭 420px 에 갇혀** 더 키울 수 없었다.
+  가운데 모달이 되어 자리가 생겼으니 한 줄에 **200px 이상으로 세 장**을 놓고, 창이 좁으면
+  두 장·한 장으로 접힌다. 자세히 볼 때는 눌러서 화면 가득 본다.
+*/
+const thumbRowStyle = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+  gap: "0.45rem",
+  marginBottom: "0.5rem",
+};
+
+const thumbStyle = {
+  position: "relative",
+  width: "100%",
+  aspectRatio: "4 / 3",
+  borderRadius: "8px",
+  overflow: "hidden",
+  background: "#000",
+  border: `1px solid ${colors.line}`,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+const thumbMediaStyle = { width: "100%", height: "100%", objectFit: "cover", display: "block" };
+const thumbOpenStyle = {
+  position: "relative",
+  display: "block",
+  width: "100%",
+  height: "100%",
+  padding: 0,
+  border: "none",
+  background: "transparent",
+  cursor: "zoom-in",
+};
+const playStyle = {
+  position: "absolute",
+  left: "50%",
+  top: "50%",
+  transform: "translate(-50%, -50%)",
+  fontSize: "1.1rem",
+  color: "#fff",
+  textShadow: "0 1px 6px rgba(0,0,0,0.8)",
+  pointerEvents: "none",
+};
+
+const viewerBackStyle = {
+  position: "fixed",
+  inset: 0,
+  /*
+    **헤더(1000·1001)보다 위**여야 한다(2026-12-01 사용자 지적: "닫기 버튼이 헤더에 가려져서
+    안 보여"). 화면을 덮는 창이므로 헤더를 가리는 것이 맞다.
+  */
+  zIndex: 1100,
+  background: "rgba(4, 9, 20, 0.78)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: "1.2rem",
+};
+const viewerBodyStyle = {
+  maxWidth: "min(1100px, 94vw)",
+  maxHeight: "92vh",
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.45rem",
+};
+const viewerHeadStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.5rem",
+  color: colors.text,
+  fontSize: "0.82rem",
+};
+const viewerNameStyle = {
+  flex: 1,
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+const viewerSizeStyle = { color: colors.textFaint, fontSize: "0.74rem", flexShrink: 0 };
+const viewerCloseStyle = {
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raised,
+  color: colors.text,
+  borderRadius: "999px",
+  width: "28px",
+  height: "28px",
+  fontSize: "0.8rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+  flexShrink: 0,
+};
+const viewerMediaStyle = {
+  maxWidth: "100%",
+  maxHeight: "84vh",
+  objectFit: "contain",
+  borderRadius: "10px",
+  background: "#000",
+  display: "block",
+};
+const viewerMsgStyle = { color: colors.textFaint, fontSize: "0.85rem", textAlign: "center" };
+const thumbFailStyle = { fontSize: "0.62rem", color: colors.textFaint, textAlign: "center" };
+const thumbDropStyle = {
+  position: "absolute",
+  top: "1px",
+  right: "1px",
+  width: "16px",
+  height: "16px",
+  lineHeight: 1,
+  borderRadius: "999px",
+  border: "none",
+  background: "rgba(4, 9, 20, 0.72)",
+  color: "#fff",
+  fontSize: "0.6rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+  padding: 0,
+};
+
+const fileActionStyle = { display: "flex", gap: "0.3rem" };
+const fileButtonStyle = {
+  flex: 1,
+  border: `1px solid ${colors.line}`,
+  background: colors.raised,
+  color: colors.textSoft,
+  borderRadius: "6px",
+  padding: "0.3rem 0.35rem",
+  fontSize: "0.72rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const busyStyle = { margin: "0.35rem 0 0", fontSize: "0.7rem", color: colors.textFaint };
+
+const actionRowStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.3rem",
+  marginTop: "0.5rem",
+};
+
+const saveStyle = { ...primaryButton, padding: "0.3rem 0.7rem", fontSize: "0.76rem" };
+
+const cancelStyle = {
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textSoft,
+  borderRadius: "6px",
+  padding: "0.3rem 0.55rem",
+  fontSize: "0.76rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const removeStyle = {
+  ...cancelStyle,
+  color: colors.danger,
+  border: `1px solid ${colors.dangerLine}`,
+};
+
+const confirmStyle = {
+  marginTop: "0.5rem",
+  padding: "0.45rem 0.5rem",
+  borderRadius: "8px",
+  border: `1px solid ${colors.dangerLine}`,
+  background: colors.dangerSoft,
+  fontSize: "0.73rem",
+  color: colors.textSoft,
+};
+
+const errorStyle = { margin: "0.4rem 0 0", fontSize: "0.72rem", color: colors.danger };
+
+export default VisitReview;

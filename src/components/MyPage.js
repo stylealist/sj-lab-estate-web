@@ -4,6 +4,7 @@ import {
   fetchFavorites,
   fetchMemberMe,
   fetchNotes,
+  fetchReviews,
   fetchRecent,
   clearFavoriteTarget,
   formatCount,
@@ -16,6 +17,8 @@ import {
 import { card, colors, ghostButton, hint, label as labelStyle, primaryButton } from "../theme";
 import KakaoLink from "./KakaoLink";
 import TargetForm from "./TargetForm";
+// 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
+import { REVIEW_ITEMS, Stars } from "./VisitReview";
 
 /**
  * <b>내 단지</b> — 관심 단지와 메모를 한 화면에 펼쳐 보는 곳(2026-11-25 사용자 요청).
@@ -45,6 +48,7 @@ function MyPage({
   propertyType,
   memberReady,
   targetReady,
+  reviewReady,
   kakaoNotice,
   reloadKey,
   onChanged,
@@ -58,6 +62,9 @@ function MyPage({
   const [error, setError] = useState("");
   const [sort, setSort] = useState("recent");
   const [onlyNew, setOnlyNew] = useState(false);
+  // 임장 기록(2026-12-01 사용자 요청: "마이페이지에도 임장 탭이 있어서 나눠서 볼 수 있으면")
+  const [reviews, setReviews] = useState([]);
+  const [tab, setTab] = useState("favorite");
 
   const loggedIn = isLoggedIn();
 
@@ -65,16 +72,24 @@ function MyPage({
     if (!memberReady || !loggedIn) return;
     setLoading(true);
     setError("");
-    Promise.all([fetchFavorites(), fetchNotes(), fetchRecent(), fetchMemberMe()])
-      .then(([fav, note, rec, info]) => {
+    Promise.all([
+      fetchFavorites(),
+      fetchNotes(),
+      fetchRecent(),
+      fetchMemberMe(),
+      // 표가 없으면 이 기능만 비운다 — 나머지 목록까지 멈추면 안 된다
+      reviewReady ? fetchReviews().catch(() => null) : null,
+    ])
+      .then(([fav, note, rec, info, review]) => {
         setFavorites((fav && fav.items) || []);
         setNotes((note && note.items) || []);
         setRecent((rec && rec.items) || []);
         setMe(info || null);
+        setReviews((review && review.items) || []);
       })
       .catch((e) => setError(e.message || "내 단지를 불러오지 못했습니다."))
       .finally(() => setLoading(false));
-  }, [memberReady, loggedIn]);
+  }, [memberReady, reviewReady, loggedIn]);
 
   useEffect(load, [load, reloadKey]);
 
@@ -154,6 +169,18 @@ function MyPage({
     return notes.filter((row) => !favKeys[row.apt_seq]);
   }, [notes, favorites]);
 
+  /** 점수 높은 순 — 안 매긴 기록(사진만 올린 것)은 뒤로 보낸다. */
+  const sortedReviews = useMemo(
+    () =>
+      reviews.slice().sort((a, b) => {
+        const av = a.score_avg == null ? -1 : Number(a.score_avg);
+        const bv = b.score_avg == null ? -1 : Number(b.score_avg);
+        if (av !== bv) return bv - av;
+        return String(b.update_at || "").localeCompare(String(a.update_at || ""));
+      }),
+    [reviews]
+  );
+
   const drop = (aptSeq) => {
     removeFavorite(aptSeq)
       .then(() => {
@@ -223,6 +250,7 @@ function MyPage({
           <Stat label="관심 단지" value={favorites.length} />
           <Stat label="메모" value={notes.length} />
           <Stat label="최근 본 단지" value={recent.length} />
+          {reviewReady && <Stat label="임장 기록" value={reviews.length} />}
           <Stat label="새 거래" value={newTotal} tone={newTotal > 0 ? "warn" : undefined} />
           {/* 목표가를 하나도 안 정했으면 칸을 만들지 않는다 — 늘 0 인 숫자는 자리만 먹는다 */}
           {targetReady && targetTotal > 0 && (
@@ -245,7 +273,33 @@ function MyPage({
       */}
       <KakaoLink reloadKey={reloadKey} notice={kakaoNotice} onChanged={onChanged} />
 
-      <section style={sectionStyle}>
+      {/*
+        **탭으로 나눠 본다**(2026-12-01 사용자 요청). 종전에는 관심 · 메모만 · 최근 본 단지가
+        한 장에 세로로 이어져, 임장 기록까지 더하면 아래로 한참 내려가야 했다. 기본은
+        관심 단지다 — 이 화면에 오는 가장 흔한 이유다.
+      */}
+      <div style={tabRowStyle} role="tablist" aria-label="내 단지 보기">
+        {[
+          ["favorite", "관심 단지", favorites.length],
+          ...(reviewReady ? [["review", "임장 기록", reviews.length]] : []),
+          ["note", "메모만", noteOnly.length],
+          ["recent", "최근 본", recent.length],
+        ].map(([key, text, count]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            style={tab === key ? tabOnStyle : tabStyle}
+            onClick={() => setTab(key)}
+          >
+            {text}
+            {count > 0 && <span style={tabCountStyle}>{count}</span>}
+          </button>
+        ))}
+      </div>
+
+      <section style={tab === "favorite" ? sectionStyle : hiddenStyle}>
         <div style={sectionHeadStyle}>
           <h2 style={sectionTitleStyle}>
             관심 단지 <span style={countStyle}>{favorites.length}</span>
@@ -308,7 +362,35 @@ function MyPage({
         )}
       </section>
 
-      {noteOnly.length > 0 && (
+      {/*
+        임장 기록(2026-12-01). **점수가 높은 순**이 기본이다 — "내가 가 본 곳 중 어디가
+        제일 나았나" 가 이 목록을 보는 이유다. 카드를 누르면 지도로 돌아가 그 단지를 연다.
+      */}
+      {tab === "review" && (
+        <section style={sectionStyle}>
+          <div style={sectionHeadStyle}>
+            <h2 style={sectionTitleStyle}>
+              임장 기록 <span style={countStyle}>{reviews.length}</span>
+            </h2>
+            <span style={hintStyle}>단지 상세의 📋 단추에서 남깁니다.</span>
+          </div>
+          {reviews.length === 0 ? (
+            <div style={emptyStyle}>
+              <b style={emptyTitleStyle}>남긴 임장 기록이 없습니다</b>
+              단지를 열고 제목 줄의 <b>📋</b> 를 누르면 교통·학군·소음·관리를 별로 매기고
+              사진·동영상을 붙일 수 있습니다.
+            </div>
+          ) : (
+            <div style={gridStyle}>
+              {sortedReviews.map((row) => (
+                <ReviewCard key={row.apt_seq} row={row} onOpen={() => onSelectComplex(row)} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === "note" && (
         <section style={sectionStyle}>
           <div style={sectionHeadStyle}>
             <h2 style={sectionTitleStyle}>
@@ -330,7 +412,7 @@ function MyPage({
         </section>
       )}
 
-      {recent.length > 0 && (
+      {tab === "recent" && (
         <section style={sectionStyle}>
           <div style={sectionHeadStyle}>
             <h2 style={sectionTitleStyle}>
@@ -368,6 +450,51 @@ function MyPage({
 }
 
 export default MyPage;
+
+/**
+ * 임장 기록 카드. <b>평균 → 항목별 별 → 다녀온 날 → 한 줄평 → 첨부 개수</b> 순으로 적는다.
+ * 사진은 여기서 받아 오지 않는다 — 카드가 수십 개일 수 있어 한 번에 다 받으면 화면이 멎는다.
+ * 자세히 보려면 카드를 눌러 단지로 들어간다.
+ */
+function ReviewCard({ row, onOpen }) {
+  const avg = row.score_avg == null ? null : Number(row.score_avg);
+  const photos = Number(row.photo_count) || 0;
+  const videos = Number(row.video_count) || 0;
+  return (
+    <button type="button" style={reviewCardStyle} onClick={onOpen} title="지도에서 이 단지 열기">
+      <div style={reviewHeadStyle}>
+        <span style={reviewNameStyle}>{row.apt_nm || row.apt_seq}</span>
+        {avg != null && (
+          <span style={reviewAvgStyle}>
+            <Stars value={Math.round(avg)} /> {avg.toFixed(1)}
+          </span>
+        )}
+      </div>
+      <div style={reviewSubStyle}>
+        {row.umd_nm || ""}
+        {row.visit_date ? ` · ${row.visit_date} 방문` : ""}
+      </div>
+      <dl style={reviewListStyle}>
+        {REVIEW_ITEMS.map((item) => (
+          <div key={item.key} style={reviewRowStyle}>
+            <dt style={reviewKeyStyle}>{item.label}</dt>
+            <dd style={reviewValStyle}>
+              {row[item.key] ? <Stars value={Number(row[item.key])} /> : <span style={dashStyle}>-</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {row.remark && <p style={reviewRemarkStyle}>{row.remark}</p>}
+      {(photos > 0 || videos > 0) && (
+        <p style={reviewFileStyle}>
+          {photos > 0 && `사진 ${photos}장`}
+          {photos > 0 && videos > 0 && " · "}
+          {videos > 0 && `동영상 ${videos}개`}
+        </p>
+      )}
+    </button>
+  );
+}
 
 /** 화면 가운데에 폭을 제한해 둔 틀 — 소개·문의 화면과 같은 폭이라 사이트가 이어져 보인다. */
 function Shell({ children }) {
@@ -1037,4 +1164,96 @@ const errorStyle = {
   border: `1px solid ${colors.dangerLine}`,
   color: colors.danger,
   fontSize: "0.82rem",
+};
+
+// ── 탭 · 임장 카드 스타일 ──────────────────────────────────────────────────
+
+const tabRowStyle = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "0.3rem",
+  margin: "0 0 0.9rem",
+};
+
+const tabStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.3rem",
+  padding: "0.4rem 0.8rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.line}`,
+  background: colors.raised,
+  color: colors.textSoft,
+  fontSize: "0.84rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+/*
+  **`border` 와 `borderColor` 를 섞지 않는다.** 섞으면 리액트가 다시 그릴 때
+  "shorthand 와 충돌한다" 고 경고하고, 색이 남아 있는 경우가 생긴다. 통째로 다시 적는다.
+*/
+const tabOnStyle = {
+  ...tabStyle,
+  background: colors.accentSolid,
+  border: `1px solid ${colors.accentSolid}`,
+  color: "#fff",
+};
+
+const tabCountStyle = { fontSize: "0.74rem", fontVariantNumeric: "tabular-nums", opacity: 0.85 };
+
+/** 탭에서 빠진 섹션은 감춘다(지우지 않는다 — 돌아올 때 다시 그리지 않도록). */
+const hiddenStyle = { display: "none" };
+
+const reviewCardStyle = {
+  display: "block",
+  width: "100%",
+  textAlign: "left",
+  padding: "0.85rem 0.95rem 0.9rem",
+  borderRadius: "12px",
+  border: `1px solid ${colors.line}`,
+  background: colors.surface,
+  color: colors.text,
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const reviewHeadStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  justifyContent: "space-between",
+  gap: "0.5rem",
+};
+const reviewNameStyle = { fontSize: "1rem", fontWeight: 700, minWidth: 0 };
+const reviewAvgStyle = {
+  flexShrink: 0,
+  fontSize: "0.82rem",
+  fontWeight: 700,
+  color: colors.warn,
+};
+const reviewSubStyle = { fontSize: "0.76rem", color: colors.textFaint, marginTop: "0.1rem" };
+
+const reviewListStyle = {
+  margin: "0.55rem 0 0",
+  display: "grid",
+  gridTemplateColumns: "1fr 1fr",
+  gap: "0.15rem 0.6rem",
+};
+const reviewRowStyle = { display: "flex", alignItems: "center", gap: "0.35rem" };
+const reviewKeyStyle = { margin: 0, fontSize: "0.74rem", color: colors.textFaint, width: "2.4rem" };
+const reviewValStyle = { margin: 0 };
+const dashStyle = { fontSize: "0.78rem", color: colors.textFaint };
+
+const reviewRemarkStyle = {
+  margin: "0.55rem 0 0",
+  fontSize: "0.8rem",
+  color: colors.textSoft,
+  lineHeight: 1.5,
+};
+
+const reviewFileStyle = {
+  margin: "0.4rem 0 0",
+  fontSize: "0.74rem",
+  color: colors.textFaint,
 };

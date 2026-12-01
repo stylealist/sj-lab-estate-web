@@ -15,6 +15,7 @@ import {
 } from "../api";
 import TrendChart from "./TrendChart";
 import FavoriteBar from "./FavoriteBar";
+import VisitReview from "./VisitReview";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -55,6 +56,8 @@ function ComplexDetail({
   onClose,
   memberReady,
   targetReady,
+  reviewReady,
+  reviewFileReady,
   onMemberChanged,
 }) {
   const [detail, setDetail] = useState(null);
@@ -212,6 +215,18 @@ function ComplexDetail({
             targetReady={targetReady}
             areas={areas}
             defaultPyeong={pyeong}
+            onChanged={onMemberChanged}
+          />
+          {/*
+            임장 체크리스트도 **같은 줄**에 둔다(2026-12-01 사용자 지적: "평수랑 같이 나오니까
+            잘 안 보여"). 본문 맨 위 한 줄 막대였을 때는 바로 아래 평형 조각들과 같은 줄처럼
+            보여 묻혔다. 관심·메모·목표가와 한 묶음으로 보이는 쪽이 찾기 쉽다.
+          */}
+          <VisitReview
+            propertyType={propertyType}
+            aptSeq={aptSeq}
+            reviewReady={reviewReady}
+            fileReady={reviewFileReady}
             onChanged={onMemberChanged}
           />
           <button

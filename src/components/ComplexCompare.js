@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   fetchComplexDetail,
   formatCount,
@@ -7,6 +8,7 @@ import {
   formatYmLong,
 } from "../api";
 import { colors, ghostButton, hint } from "../theme";
+import { REVIEW_ITEMS, Stars } from "./VisitReview";
 
 /**
  * 단지 비교 — 관심 단지 2~4개를 <b>나란히</b> 놓고 본다.
@@ -21,7 +23,7 @@ import { colors, ghostButton, hint } from "../theme";
  * <p>값이 <b>가장 좋은 칸을 표시</b>한다(가격은 낮은 쪽, 거래·연식은 새 쪽). 숫자만 늘어놓으면
  * 결국 사람이 암산해야 한다.
  */
-function ComplexCompare({ propertyType, items, notes, onClose }) {
+function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   const [details, setDetails] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -92,6 +94,8 @@ function ComplexCompare({ propertyType, items, notes, onClose }) {
           : null,
       buildYear: detail ? Number(detail.build_year) || 0 : 0,
       note: notes[item.apt_seq] || "",
+      // 임장 기록(2026-12-01). 표가 없거나 안 매겼으면 undefined 다.
+      review: (reviews || {})[item.apt_seq] || null,
     };
   });
 
@@ -104,8 +108,20 @@ function ComplexCompare({ propertyType, items, notes, onClose }) {
   const cheapest = best(rows.map((r) => r.avgAmount), "min");
   const newest = best(rows.map((r) => r.buildYear), "max");
   const busiest = best(rows.map((r) => r.dealCount), "max");
+  // 점수는 높은 쪽이 좋다. 한 명만 매겼으면 견줄 것이 없어 표시하지 않는다(best 가 그렇게 돈다).
+  const bestScore = best(
+    rows.map((r) => (r.review && r.review.score_avg != null ? Number(r.review.score_avg) : null)),
+    "max"
+  );
 
-  return (
+  /*
+    **화면 한가운데에 띄우려면 `document.body` 로 내보내야 한다**(2026-12-01).
+    왼쪽 패널은 접고 펴는 데 `transform` 을 쓰는데, transform 이 걸린 요소는
+    **그 안의 `position: fixed` 를 가두는 기준**이 된다(CSS 규격). 그래서 이 창이
+    화면이 아니라 **폭 380px 짜리 패널 안에** 갇혀, 단지 세 개를 고르면 셋째 칸이
+    잘려 보이지 않았다(실제 발생). 패널의 transform 을 없앨 수는 없으므로 창을 밖으로 낸다.
+  */
+  return createPortal(
     <div style={backdropStyle} role="dialog" aria-modal="true" aria-label="단지 비교">
       <div style={sheetStyle}>
         <div style={headStyle}>
@@ -198,6 +214,57 @@ function ComplexCompare({ propertyType, items, notes, onClose }) {
                     : "-"
                 }
               />
+              {/*
+                임장 점수(2026-12-01). **가격 바로 아래**에 둔다 — 이 창의 목적이
+                "공공데이터(객관) 옆에 내가 가 보고 매긴 것(주관)" 을 나란히 놓는 것이다.
+                아무도 안 매겼으면 줄 자체를 그리지 않는다(빈 줄이 늘어나면 표가 길어진다).
+              */}
+              {rows.some((r) => r.review) && (
+                <>
+                  <Row
+                    label="내 평가"
+                    rows={rows}
+                    highlight={(r) =>
+                      bestScore != null &&
+                      r.review &&
+                      r.review.score_avg != null &&
+                      Number(r.review.score_avg) === bestScore
+                    }
+                    render={(r) =>
+                      r.review && r.review.score_avg != null ? (
+                        <span>
+                          <Stars value={Math.round(Number(r.review.score_avg))} />{" "}
+                          {Number(r.review.score_avg).toFixed(1)}
+                        </span>
+                      ) : (
+                        "-"
+                      )
+                    }
+                  />
+                  {REVIEW_ITEMS.map((item) => (
+                    <Row
+                      key={item.key}
+                      label={item.label}
+                      rows={rows}
+                      render={(r) =>
+                        r.review && r.review[item.key] ? <Stars value={Number(r.review[item.key])} /> : "-"
+                      }
+                    />
+                  ))}
+                  <Row
+                    label="다녀온 날"
+                    rows={rows}
+                    render={(r) => (r.review && r.review.visit_date ? r.review.visit_date : "-")}
+                  />
+                  <Row
+                    label="한 줄평"
+                    rows={rows}
+                    render={(r) => (r.review && r.review.remark ? r.review.remark : "-")}
+                    wrap
+                  />
+                </>
+              )}
+
               <Row
                 label="내 메모"
                 rows={rows}
@@ -214,7 +281,8 @@ function ComplexCompare({ propertyType, items, notes, onClose }) {
           견주기 어렵다는 점을 염두에 두세요. 파란 칸은 그 줄에서 가장 좋은 값입니다.
         </p>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

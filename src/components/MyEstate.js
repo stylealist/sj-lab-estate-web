@@ -5,6 +5,7 @@ import {
   fetchKakaoStatus,
   fetchMemberMe,
   fetchNotes,
+  fetchReviews,
   fetchRecent,
   formatCount,
   formatManwonShort,
@@ -36,11 +37,13 @@ const VIEWS = [
 const COMPARE_MIN = 2;
 const COMPARE_MAX = 4;
 
-function MyEstate({ propertyType, memberReady, reloadKey, onSelectComplex }) {
+function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectComplex }) {
   const [view, setView] = useState("favorite");
   const [favorites, setFavorites] = useState([]);
   const [recent, setRecent] = useState([]);
   const [notes, setNotes] = useState([]);
+  // 임장 기록 — 비교 창에 넘기고, 목록 줄에 별로 붙인다(표가 없으면 빈 배열이다)
+  const [reviews, setReviews] = useState([]);
   const [me, setMe] = useState(null);
   // 카카오 알림을 받는 중인지 — "내 정보" 에 한 줄로 적는다(켜고 끄는 것은 마이페이지에서)
   const [kakao, setKakao] = useState(null);
@@ -64,17 +67,20 @@ function MyEstate({ propertyType, memberReady, reloadKey, onSelectComplex }) {
       fetchMemberMe(),
       // 실패해도 나머지는 그대로 — 카카오는 곁다리 정보다
       fetchKakaoStatus().catch(() => null),
+      // 표가 아직 없으면 그 기능만 비운다 — 내 단지 목록까지 멈추면 안 된다
+      reviewReady ? fetchReviews().catch(() => null) : null,
     ])
-      .then(([fav, rec, note, info, kakaoInfo]) => {
+      .then(([fav, rec, note, info, kakaoInfo, review]) => {
         setFavorites((fav && fav.items) || []);
         setRecent((rec && rec.items) || []);
         setNotes((note && note.items) || []);
         setMe(info || null);
         setKakao(kakaoInfo || null);
+        setReviews((review && review.items) || []);
       })
       .catch((e) => setError(e.message || "내 단지를 불러오지 못했습니다."))
       .finally(() => setLoading(false));
-  }, [memberReady, loggedIn]);
+  }, [memberReady, reviewReady, loggedIn]);
 
   useEffect(load, [load, reloadKey]);
 
@@ -89,6 +95,15 @@ function MyEstate({ propertyType, memberReady, reloadKey, onSelectComplex }) {
     });
     return map;
   }, [notes, favorites]);
+
+  /** 임장 기록을 단지 키로 바로 찾을 수 있게 — 비교 창과 목록 줄이 같은 값을 쓴다. */
+  const reviewMap = useMemo(() => {
+    const map = {};
+    reviews.forEach((row) => {
+      if (row && row.apt_seq) map[row.apt_seq] = row;
+    });
+    return map;
+  }, [reviews]);
 
   const togglePick = (aptSeq) => {
     setPicked((prev) => {
@@ -399,6 +414,7 @@ function MyEstate({ propertyType, memberReady, reloadKey, onSelectComplex }) {
           propertyType={propertyType}
           items={comparePicked}
           notes={noteMap}
+          reviews={reviewMap}
           onClose={() => setComparing(false)}
         />
       )}

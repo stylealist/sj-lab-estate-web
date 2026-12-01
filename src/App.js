@@ -185,6 +185,13 @@ function App() {
   */
   const [targetReady, setTargetReady] = useState(false);
   /*
+    임장 체크리스트를 쓸 수 있는지 — 표가 하나 더 필요하다(2026-12-01).
+    역시 **따로** 둔다: 표가 없어도 관심 담기·메모·목표가는 그대로 쓴다.
+  */
+  const [reviewReady, setReviewReady] = useState(false);
+  // 사진·동영상은 표가 또 하나다 — 점수만 쓰는 상태도 정상이라 따로 둔다
+  const [reviewFileReady, setReviewFileReady] = useState(false);
+  /*
     카카오 동의 화면에서 **방금 돌아왔는지**. 돌아오면 주소에 `?code=...` 가 붙어 있고,
     그 값을 서버에 한 번 넘기면 연결이 끝난다(토큰은 서버가 받아 보관한다 — 화면은 만지지 않는다).
   */
@@ -279,10 +286,14 @@ function App() {
       .then((info) => {
         setMemberReady(Boolean(info && info.ready));
         setTargetReady(Boolean(info && info.target_ready));
+        setReviewReady(Boolean(info && info.review_ready));
+        setReviewFileReady(Boolean(info && info.review_file_ready));
       })
       .catch(() => {
         setMemberReady(false);
         setTargetReady(false);
+        setReviewReady(false);
+        setReviewFileReady(false);
       });
   }, []);
 
@@ -716,6 +727,7 @@ function App() {
             propertyType={propertyType}
             memberReady={memberReady}
             targetReady={targetReady}
+            reviewReady={reviewReady}
             kakaoNotice={kakaoNotice}
             reloadKey={memberReload}
             onChanged={() => setMemberReload((prev) => prev + 1)}
@@ -792,6 +804,8 @@ function App() {
                     onClose={() => setSelectedComplex(null)}
                     memberReady={memberReady}
                     targetReady={targetReady}
+                    reviewReady={reviewReady}
+                    reviewFileReady={reviewFileReady}
                     onMemberChanged={() => setMemberReload((prev) => prev + 1)}
                   />
                 ) : null
@@ -800,6 +814,7 @@ function App() {
                 <MyEstate
                   propertyType={propertyType}
                   memberReady={memberReady}
+                  reviewReady={reviewReady}
                   reloadKey={memberReload}
                   onSelectComplex={handleSelectComplexFromSearch}
                 />

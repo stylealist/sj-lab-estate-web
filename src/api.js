@@ -311,6 +311,64 @@ export const saveNote = (aptSeq, note, propertyType = "apt") =>
     property_type: propertyType,
   });
 
+/*
+  임장 체크리스트(2026-12-01). **목록을 한 번에 받아 단지 키로 찾아 쓴다** — 비교 창이
+  단지마다 따로 물으면 창을 열 때 호출이 네 번이 된다. 한 사람의 기록은 많아야 수백 개다.
+*/
+export const fetchReviews = () => get("/member/reviews");
+export const fetchReview = (aptSeq) => get(`/member/reviews/${encodeURIComponent(aptSeq)}`);
+/** 점수·방문일·한 줄평을 모두 비워 저장하면 지운다(메모와 같은 규칙, 서버가 처리한다). */
+export const saveReview = (aptSeq, body, propertyType = "apt") =>
+  send("PUT", `/member/reviews/${encodeURIComponent(aptSeq)}`, {
+    ...body,
+    property_type: propertyType,
+  });
+export const deleteReview = (aptSeq) =>
+  send("DELETE", `/member/reviews/${encodeURIComponent(aptSeq)}`);
+
+/*
+  임장 사진·동영상(2026-12-01).
+
+  **내려받기는 `fetch` 로 받아 blob 주소를 만든다** — `<img src>` 나 `<video src>` 는
+  헤더를 붙일 수 없는데, 이 파일은 내 것만 볼 수 있어야 해서 토큰이 필요하다. 주소에
+  토큰을 실으면 기록(로그·referrer)에 남으므로 쓰지 않는다. 동영상 상한(30MB)이 작은
+  것도 이 때문이다 — 통째로 받아 재생한다.
+*/
+export const uploadReviewFile = (aptSeq, kind, file) => {
+  const form = new FormData();
+  form.append("kind", kind);
+  form.append("file", file);
+  return fetch(getApiBaseUrl() + PREFIX + `/member/reviews/${encodeURIComponent(aptSeq)}/files`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: form,
+  }).then(async (res) => {
+    const text = await res.text();
+    let body = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch (e) {
+      body = null;
+    }
+    if (!res.ok) {
+      const detail = body && body.detail;
+      throw new Error((detail && detail.message) || "올리지 못했습니다.");
+    }
+    return body;
+  });
+};
+
+export const fetchReviewFileBlob = (aptSeq, fileId) =>
+  fetch(getApiBaseUrl() + PREFIX + `/member/reviews/${encodeURIComponent(aptSeq)}/files/${fileId}`, {
+    headers: authHeaders(),
+  }).then((res) => {
+    if (!res.ok) throw new Error("첨부를 불러오지 못했습니다.");
+    return res.blob();
+  });
+
+export const deleteReviewFile = (aptSeq, fileId) =>
+  send("DELETE", `/member/reviews/${encodeURIComponent(aptSeq)}/files/${fileId}`);
+
 /** 로그인했는지 — 토큰이 있는지로만 본다(확인은 서버가 한다). */
 export function isLoggedIn() {
   return Boolean(window.SjLabAuth && window.SjLabAuth.getToken());
