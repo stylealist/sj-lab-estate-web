@@ -179,6 +179,18 @@ export const fetchComplexRentTrades = (type, aptSeq, params) =>
 export const fetchComplexBoundary = (type, aptSeq, umdNm) =>
   get(`/${type}/complexes/${encodeURIComponent(aptSeq)}/boundary`, { umdNm });
 
+/**
+ * 화면 영역 안의 <b>생활 편의시설</b>(2026-11-27) — 지도 레이어로 켜고 끈다.
+ *
+ * <p>지도 서비스가 이미 모아 둔 자료를 <b>같은 DB 안에서</b> 읽는다(새로 수집하지 않는다).
+ * `bbox` 는 단지 핀과 **같은 형식·같은 좌표계**(EPSG:3857)다. 권한이 아직 없으면 오류가 아니라
+ * `ready:false` 로 오고, 그때 화면은 레이어 단추를 숨긴다.
+ *
+ * @param kinds 켜 둔 종류 목록. 비면 서버가 DB 까지 가지 않고 빈 목록을 돌려준다
+ */
+export const fetchMapFacilities = (type, bbox, kinds) =>
+  get(`/${type}/map/facilities`, { bbox, kinds: (kinds || []).join(",") });
+
 // ---------------------------------------------------------------------------
 // 회원 기능 — 즐겨찾기 · 최근 본 단지 · 메모 · 내 정보 (2026-11-24)
 //

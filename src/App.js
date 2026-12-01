@@ -11,6 +11,7 @@ import {
   fetchFavoriteTargets,
   linkKakao,
   fetchFavorites,
+  fetchMapFacilities,
   fetchMemberStatus,
   fetchNotes,
   isLoggedIn,
@@ -26,6 +27,7 @@ import MapSidePanel, { mapOverlayLeft } from "./components/MapSidePanel";
 import ComplexDetail from "./components/ComplexDetail";
 import ComplexSearch from "./components/ComplexSearch";
 import PinFilter, { EMPTY_PIN_FILTER } from "./components/PinFilter";
+import FacilityLayers from "./components/FacilityLayers";
 import MyEstate from "./components/MyEstate";
 import MyPage from "./components/MyPage";
 import MinePopover from "./components/MinePopover";
@@ -162,6 +164,17 @@ function App() {
   const [pinFilter, setPinFilter] = useState(EMPTY_PIN_FILTER);
   const [pinCount, setPinCount] = useState({ total: 0, shown: 0 });
 
+  /*
+    지도에 켜 둔 **주변시설 레이어**(2026-11-27 사용자 요청). 처음에는 다 꺼 둔다 —
+    아파트를 보러 온 화면이라 시설 점이 먼저 깔리면 단지 말풍선이 묻힌다.
+    켠 것이 없으면 조회가 DB 까지 가지 않으므로 평소에는 비용이 없다.
+  */
+  const [facilityKinds, setFacilityKinds] = useState([]);
+  // null 이면 '너무 멀어서 안 그림', {} 면 '켠 종류 없음'(EstateMap 이 구분해 알려 준다)
+  const [facilityCounts, setFacilityCounts] = useState({});
+  // 지도 데이터를 읽을 권한이 있는지(없으면 레이어 단추 자체를 숨긴다)
+  const [facilityReady, setFacilityReady] = useState(false);
+
   // 회원 기능(관심 단지·메모)을 쓸 수 있는 상태인지. 표가 아직 없으면 false 로 오고,
   // 그때는 단지 상세의 관심 단추를 그리지 않는다(눌러도 안 되는 단추를 두지 않는다).
   const [memberReady, setMemberReady] = useState(false);
@@ -250,6 +263,17 @@ function App() {
    * 실패하면 그냥 꺼 둔다 — 회원 기능이 안 되는 것은 지도·시세를 보는 데 아무 영향이 없고,
    * 여기서 오류를 띄우면 "부동산 데이터에 문제가 있다" 로 읽힌다.
    */
+  /*
+    주변시설을 쓸 수 있는 상태인지 한 번 묻는다. 권한(GRANT)은 DB 담당자가 주므로 **아직 없는
+    것이 정상**이고, 그때는 레이어 단추를 그리지 않는다(눌러도 안 되는 단추를 두지 않는다).
+    아주 작은 영역으로 물어 본다 — 준비 여부만 알면 되므로 데이터를 받을 필요가 없다.
+  */
+  useEffect(() => {
+    fetchMapFacilities(propertyType, "14135000,4510000,14135100,4510100", ["convenience_store"])
+      .then((data) => setFacilityReady(Boolean(data && data.ready)))
+      .catch(() => setFacilityReady(false));
+  }, [propertyType]);
+
   useEffect(() => {
     fetchMemberStatus()
       .then((info) => {
@@ -718,6 +742,29 @@ function App() {
               pinFilter={pinFilter}
               onPinCount={setPinCount}
               memberMarks={memberMarks}
+              /* 조건은 **지도 오른쪽 위, 배경지도 아래**에 둔다(2026-11-27 사용자 요청).
+                 검색창 옆에 있을 때는 "찾는 것"과 "거르는 것"이 한 줄에 섞여 보였다.
+                 값은 여기(App)가 들고 있고 지도는 자리만 내준다 — 거르기는 화면에서 한다. */
+              filterSlot={
+                <>
+                  <PinFilter
+                    filter={pinFilter}
+                    onChange={setPinFilter}
+                    shown={pinCount.shown}
+                    total={pinCount.total}
+                  />
+                  {/* 주변시설 레이어 — 조건 바로 아래(2026-11-27 사용자 요청) */}
+                  <FacilityLayers
+                    kinds={facilityKinds}
+                    onChange={setFacilityKinds}
+                    counts={facilityCounts || {}}
+                    ready={facilityReady}
+                    zoomEnough={facilityCounts !== null}
+                  />
+                </>
+              }
+              facilityKinds={facilityKinds}
+              onFacilityCounts={setFacilityCounts}
               onPinStatus={(info) =>
                 setPinInfo({
                   ready: Boolean(info.coordinates_ready),
@@ -797,12 +844,6 @@ function App() {
                 위에 그려지게 한다. */}
             <div style={mapSearchStyle(mapOverlayLeft(panelOpen, Boolean(selectedComplex)))}>
               <ComplexSearch propertyType={propertyType} onSelect={handleSelectComplexFromSearch} />
-              <PinFilter
-                filter={pinFilter}
-                onChange={setPinFilter}
-                shown={pinCount.shown}
-                total={pinCount.total}
-              />
               {/* 담아 둔 단지·메모를 지도를 떠나지 않고 본다(2026-11-25) */}
               <MinePopover
                 enabled={Boolean(memberMarks)}

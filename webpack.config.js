@@ -6,6 +6,12 @@ module.exports = {
   output: {
     path: path.resolve(__dirname, "build"),
     filename: "bundle.js",
+    /*
+      떼어 낸 조각(지금은 CCTV 재생용 `hls.js` 하나)의 파일 이름.
+      **해시를 붙이지 않는다** — 정적 배포가 폴더를 통째로 덮어쓰는 방식이라 이름이 매번
+      바뀌면 지난 파일이 쌓인다. 이름이 고정이면 같은 자리를 덮어쓴다.
+    */
+    chunkFilename: "[name].js",
     // 운영은 sj-lab.co.kr/estate/ 하위에서 서빙되므로 상대 경로로 뽑는다.
     publicPath: "",
     clean: true,
@@ -18,6 +24,18 @@ module.exports = {
         use: {
           loader: "babel-loader",
         },
+      },
+      /*
+        주변시설 아이콘(2026-11-27). **지도 서비스(`sj-lab-mapservice`)와 같은 PNG** 를 쓴다 —
+        두 사이트에서 같은 시설이 다른 그림으로 보이면 같은 데이터라는 것이 읽히지 않는다.
+
+        `asset/inline` 이라 **번들 안에 글자로 들어간다**(여섯 개 합쳐 12KB). 파일로 뽑으면
+        운영 정적 배포에 복사 단계가 하나 더 생기고(그 폴더가 비면 아이콘만 깨진다),
+        복사 플러그인을 새로 들이지 않아도 된다 — 웹팩 5 에 들어 있는 기능이다.
+      */
+      {
+        test: /\.png$/,
+        type: "asset/inline",
       },
     ],
   },

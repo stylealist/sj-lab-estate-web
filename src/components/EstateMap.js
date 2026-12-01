@@ -6,12 +6,15 @@ import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
 import XYZ from "ol/source/XYZ";
 import GeoJSON from "ol/format/GeoJSON";
+import Feature from "ol/Feature";
+import Point from "ol/geom/Point";
 import { Fill, Icon, Stroke, Style, Text } from "ol/style";
 import { fromLonLat } from "ol/proj";
 import { defaults as defaultControls } from "ol/control/defaults";
 import {
   fetchComplexBoundary,
   fetchMapComplexes,
+  fetchMapFacilities,
   fetchMapRegions,
   formatAreaShort,
   formatCount,
@@ -19,6 +22,8 @@ import {
   formatManwonShort,
 } from "../api";
 import { pinMatchesFilter } from "./PinFilter";
+import { FACILITY_KINDS } from "./FacilityLayers";
+import FacilityStream from "./FacilityStream";
 import { colors, pill } from "../theme";
 
 /**
@@ -62,6 +67,18 @@ const COMPLEX_FOCUS_ZOOM = 15;
 
 /** 핀 1회 조회 상한(서버 상한 500과 맞춘다). */
 const PIN_LIMIT = 300;
+
+/*
+  주변시설 레이어를 그리기 시작하는 배율 — **아파트 핀과 같은 때 켠다**(2026-11-27 사용자 요청).
+
+  처음에는 핀보다 한 단 더 들어가야(14.5) 켜지게 했는데, 핀은 보이는데 시설은 안 보이는 구간이
+  생겨 "레이어가 안 켜진다" 로 읽혔다. 같은 배율로 맞추면 **보이기 시작하는 때가 하나**다.
+
+  종류마다 300개 상한이 있고 **겹치는 글자는 `declutter` 가 정리**하므로, 이 배율에서도 화면이
+  빽빽해지지는 않는다. 더 줄이면(시·도가 다 보이는 화면) 점 수천 개가 겹쳐 지도만 느려지므로
+  핀과 같은 선에서 멈춘다.
+*/
+const FACILITY_ZOOM = PIN_ZOOM;
 
 /** "핀 준비 안 됨"일 때 다시 물어보는 간격과 횟수(약 1분간 지켜본다). */
 const PIN_RETRY_MS = 8000;
@@ -126,6 +143,9 @@ function EstateMap({
   pinFilter,
   onPinCount,
   memberMarks,
+  filterSlot,
+  facilityKinds,
+  onFacilityCounts,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -134,6 +154,7 @@ function EstateMap({
   const sggSourceRef = useRef(new VectorSource());
   const emdSourceRef = useRef(new VectorSource());
   const pinSourceRef = useRef(new VectorSource());
+  const facilitySourceRef = useRef(new VectorSource());
   // 고른 단지의 테두리(연속지적도 필지). 한 번에 하나만 담는다 — 폴리곤이 무겁다
   const boundarySourceRef = useRef(new VectorSource());
   // 핀 재시도 타이머(화면을 떠나면 끈다)
@@ -158,6 +179,107 @@ function EstateMap({
     자리는 **마우스가 아니라 핀의 좌표**로 잡는다 — 커서를 따라다니면 글자가 흔들려 읽기 어렵다.
   */
   const [notePeek, setNotePeek] = useState(null);
+  /*
+    누른 주변시설(종류·이름·세부 항목과 **지도 좌표**).
+
+    화면 위치가 아니라 **좌표**를 들고 있는 것이 핵심이다(2026-12-01). 처음에는 누른 순간의
+    픽셀만 적어 두고 "지도가 움직이면 닫는" 식이었는데, 그 닫는 코드가 `pointermove` 에 있어
+    **마우스를 1px만 움직여도 창이 사라졌다**(사용자 지적: "레이어 팝업이 바로 사라진다").
+    이제 좌표를 들고 있다가 지도가 그려질 때마다 픽셀을 다시 계산하므로, 지도를 끌거나
+    확대해도 창이 **아이콘을 따라간다**(시설물관리의 팝업과 같은 동작).
+  */
+  const [facilityPick, setFacilityPick] = useState(null);
+  const facilityPickRef = useRef(null);
+  facilityPickRef.current = facilityPick;
+
+  /*
+    정보 창을 **끌어 옮긴 거리**(2026-12-01 사용자 요청). 자리를 통째로 기억하지 않고
+    **아이콘 자리에서 얼마나 밀렸는지**만 들고 있다 — 그래야 옮긴 뒤에도 지도를 끌면
+    창이 계속 아이콘을 따라간다(자리를 고정하면 지도만 움직여 엉뚱한 곳을 가리킨다).
+    다른 시설을 누르면 0 으로 되돌린다.
+  */
+  const [cardShift, setCardShift] = useState({ x: 0, y: 0, pinned: false });
+
+  /*
+    CCTV 창의 너비(2026-12-01). **직전에 맞춰 둔 크기를 기억한다** — 영상을 크게 보는 사람은
+    누를 때마다 다시 키워야 하면 그게 더 번거롭다. 새로 고치면 기본값으로 돌아간다.
+  */
+  const [streamWidth, setStreamWidth] = useState(lastStreamWidth);
+
+  /*
+    끌기·크기 조절은 **창 밖으로 커서가 나가도 이어져야** 하므로 창(window)에서 듣는다.
+    카드 위에서만 들으면 빨리 끌 때 커서가 카드를 앞질러 **중간에 끊긴다**.
+  */
+  const cardDragRef = useRef(null);
+  useEffect(() => {
+    const onMove = (event) => {
+      const drag = cardDragRef.current;
+      if (!drag) return;
+      if (drag.mode === "move") {
+        setCardShift({
+          x: drag.baseX + (event.clientX - drag.startX),
+          y: drag.baseY + (event.clientY - drag.startY),
+          pinned: true,
+        });
+      } else {
+        const vw = typeof window === "undefined" ? 1200 : window.innerWidth;
+        const next = Math.round(
+          Math.min(
+            Math.max(drag.baseW + (event.clientX - drag.startX), FACILITY_CARD_MIN_W),
+            Math.min(FACILITY_CARD_MAX_W, vw - 48)
+          )
+        );
+        lastStreamWidth = next;
+        setStreamWidth(next);
+      }
+    };
+    const onUp = () => {
+      if (!cardDragRef.current) return;
+      cardDragRef.current = null;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, []);
+
+  const startCardDrag = (mode) => (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    /*
+      처음 끌기 시작할 때 **지금 보이는 자리를 그대로 이어받는다.** 끄는 순간부터는 넘기기
+      없는 기준으로 자리를 재므로, 그 차이를 미리 더해 두지 않으면 창이 한 번 **덜컥**
+      움직인다(넘겨져 있던 창이면 카드 너비만큼).
+    */
+    let baseX = cardShift.x;
+    let baseY = cardShift.y;
+    if (mode === "move" && !cardShift.pinned && facilityPick) {
+      const box = containerRef.current
+        ? { w: containerRef.current.clientWidth, h: containerRef.current.clientHeight }
+        : null;
+      const shown = facilityAnchor(facilityPick, box, false);
+      const plain = facilityAnchor(facilityPick, box, true);
+      baseX += shown.left - plain.left;
+      baseY += shown.top - plain.top;
+    }
+    cardDragRef.current = {
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      baseX,
+      baseY,
+      baseW: streamWidth,
+    };
+    // 끄는 동안 글자가 선택되면 파랗게 번진다
+    document.body.style.cursor = mode === "move" ? "grabbing" : "nwse-resize";
+    document.body.style.userSelect = "none";
+  };
 
   /*
     배경지도 고르기(2026-11-25 사용자 요청). 지도를 다시 만들지 않고 **레이어 보이기만** 바꾸므로
@@ -265,8 +387,23 @@ function EstateMap({
       declutter: true,
       zIndex: 10,
     });
+    /*
+      주변시설(2026-11-27) — **단지 핀보다 아래**에 둔다. 위에 두면 작은 점들이 가격 말풍선을
+      가린다. 아파트를 보러 온 화면이라 단지가 먼저다.
+
+      `declutter` 는 **글자에만** 건다(2026-11-27). 아이콘 아래 이름을 적게 되면서 글자가 서로
+      겹쳐 읽히지 않는데, 레이어 전체에 걸면 **겹친 아이콘이 통째로 사라져** "몇 개 있는지" 가
+      보이지 않는다. 그래서 아이콘은 `declutterMode: "none"`(늘 그린다), 글자만 정리한다.
+    */
+    const facilityLayer = new VectorLayer({
+      source: facilitySourceRef.current,
+      style: facilityStyle,
+      declutter: true,
+      zIndex: 8,
+    });
     layersRef.current = {
-      sido: sidoLayer, sgg: sggLayer, emd: emdLayer, pin: pinLayer, boundary: boundaryLayer,
+      sido: sidoLayer, sgg: sggLayer, emd: emdLayer, pin: pinLayer,
+      boundary: boundaryLayer, facility: facilityLayer,
     };
 
     // 배경지도 세 가지(2026-11-25 사용자 요청). 한 번 만들어 두고 **보이기만 바꾼다** —
@@ -286,6 +423,7 @@ function EstateMap({
         sggLayer,
         emdLayer,
         boundaryLayer,
+        facilityLayer,
         pinLayer,
       ],
       // 기본 위치는 화면 기본 지역(서울 강남구)에 맞춘다
@@ -331,6 +469,22 @@ function EstateMap({
     // 쪽지가 **옛 자리에 그대로 남는다**(핀은 떠나고 쪽지만 남아 엉뚱한 단지를 가리킨다)
     map.on("movestart", () => setNotePeek(null));
 
+    /*
+      시설 정보 창을 **아이콘에 붙여 둔다** — 지도가 다시 그려질 때마다 그 시설의 좌표를
+      화면 위치로 바꿔 창을 옮긴다. 여기서 닫지 않는다(2026-12-01): 종전에는 `pointermove`
+      에서 창을 닫았는데 마우스를 조금만 움직여도 사라져 사실상 열리지 않았다.
+    */
+    map.on("postrender", () => {
+      const pick = facilityPickRef.current;
+      if (!pick || !pick.coord) return;
+      const pixel = map.getPixelFromCoordinate(pick.coord);
+      if (!pixel) return;
+      const left = Math.round(pixel[0]);
+      const top = Math.round(pixel[1]);
+      if (left === pick.left && top === pick.top) return;
+      setFacilityPick((prev) => (prev && prev.coord === pick.coord ? { ...prev, left, top } : prev));
+    });
+
     map.on("pointermove", (event) => {
       if (event.dragging) return;
       const feature = map.forEachFeatureAtPixel(event.pixel, (f) => f, { hitTolerance: 3 });
@@ -352,9 +506,40 @@ function EstateMap({
         hitTolerance: 5,
       });
       if (pin) {
+        setFacilityPick(null);
         if (onSelectComplexRef.current) onSelectComplexRef.current(pin.getProperties());
         return;
       }
+      /*
+        주변시설을 누르면 **그 자리에 작은 정보 창**을 띄운다(2026-11-27 사용자 요청) —
+        지도 서비스에서 시설을 누르는 것과 같은 동작이다. 단지 핀보다 **뒤에** 본다:
+        둘이 겹치면 아파트가 먼저다(이 화면의 주인공이다).
+      */
+      const facility = map.forEachFeatureAtPixel(event.pixel, (f) => (f.get("kind") ? f : null), {
+        hitTolerance: 4,
+      });
+      if (facility) {
+        const point = facility.getGeometry();
+        const coord = point ? point.getCoordinates() : null;
+        const pixel = coord ? map.getPixelFromCoordinate(coord) : null;
+        // 다른 시설을 누르면 **끌어 둔 자리를 버린다** — 새 아이콘 옆에서 다시 시작한다
+        setCardShift({ x: 0, y: 0, pinned: false });
+        setFacilityPick(
+          pixel
+            ? {
+                kind: facility.get("kind"),
+                name: facility.get("name"),
+                info: facility.get("info"),
+                stream: facility.get("stream"),
+                coord,
+                left: Math.round(pixel[0]),
+                top: Math.round(pixel[1]),
+              }
+            : null
+        );
+        return;
+      }
+      setFacilityPick(null);
       const region = map.forEachFeatureAtPixel(event.pixel, (f) => (f.get("code") ? f : null));
       if (!region) return;
       // 지역을 누르면 그 지역으로 당긴다 — 당기면 단계가 저절로 한 칸 내려간다
@@ -480,6 +665,80 @@ function EstateMap({
     loadRegions("emd", { sggCd: activeSgg }, emdSourceRef.current);
   }, [loadRegions, activeSgg]);
 
+  // ── 주변시설 레이어 ─────────────────────────────────────────────────────
+  /*
+    켠 종류만 받아 점으로 찍는다(2026-11-27 사용자 요청).
+
+    **켠 것이 없으면 아예 부르지 않는다** — 평소에는 지도를 움직여도 비용이 0 이다.
+    배율이 낮으면 받아도 수천 개가 겹쳐 읽히지 않으므로 그때도 부르지 않고 비운다.
+    화면 영역 키는 단지 핀과 같은 방식으로 1km 단위로 끊어, 조금 움직였을 때 다시 받지 않는다.
+  */
+  const facilityKey = (facilityKinds || []).join(",");
+  const facilityBboxKey = useMemo(() => {
+    if (!bbox || zoom < FACILITY_ZOOM) return "";
+    /*
+      **바깥쪽으로 끊는다**(아래는 내림, 위는 올림). 양쪽 다 반올림하면 **크게 확대했을 때
+      두 끝이 같은 값이 돼 상자가 납작해지고 아무것도 안 나온다** — 최대 배율에서 레이어가
+      사라지던 원인이다(2026-11-27 사용자 지적). 바깥으로 끊으면 상자는 늘 1km 이상이다.
+    */
+    const down = (v) => Math.floor(v / 1000) * 1000;
+    const up = (v) => Math.ceil(v / 1000) * 1000;
+    return [down(bbox[0]), down(bbox[1]), up(bbox[2]), up(bbox[3])].join(",");
+  }, [bbox, zoom]);
+
+  useEffect(() => {
+    if (!facilityKey || !facilityBboxKey) {
+      facilitySourceRef.current.clear();
+      /*
+        **배율이 모자란 것과 켠 것이 없는 것을 구분해 알린다** — 화면이 "더 확대하세요" 를
+        띄울지 말지 정해야 한다. null = 너무 멀어서 안 그림, {} = 켠 종류가 없음.
+      */
+      if (onFacilityCounts) onFacilityCounts(facilityKey && !facilityBboxKey ? null : {});
+      return undefined;
+    }
+    let alive = true;
+    fetchMapFacilities(propertyType, facilityBboxKey, facilityKey.split(","))
+      .then((data) => {
+        if (!alive) return;
+        facilitySourceRef.current.clear();
+        const counts = {};
+        const features = [];
+        ((data && data.items) || []).forEach((row) => {
+          if (row.lon == null || row.lat == null) return;
+          counts[row.kind] = (counts[row.kind] || 0) + 1;
+          const feature = new Feature(new Point(fromLonLat([Number(row.lon), Number(row.lat)])));
+          feature.set("kind", row.kind);
+          feature.set("name", row.name || "");
+          // 눌렀을 때 보여 줄 세부 항목(주소·전화번호 등) — 서버가 사람이 읽을 이름으로 붙여 보낸다
+          feature.set("info", row.info || null);
+          // CCTV 만 영상 주소가 온다(나머지는 null) — 눌렀을 때 그 자리에서 틀어 준다
+          feature.set("stream", row.stream || null);
+          features.push(feature);
+        });
+        if (features.length > 0) facilitySourceRef.current.addFeatures(features);
+        if (onFacilityCounts) onFacilityCounts(counts);
+      })
+      .catch(() => {
+        if (!alive) return;
+        // 시설이 안 뜰 뿐이다 — 지도와 단지 핀은 그대로 돌아야 한다
+        facilitySourceRef.current.clear();
+        if (onFacilityCounts) onFacilityCounts({});
+      });
+    return () => {
+      alive = false;
+    };
+  }, [propertyType, facilityKey, facilityBboxKey, onFacilityCounts]);
+
+  /*
+    켜 둔 종류에서 빠지거나 배율이 모자라 레이어를 그리지 않게 되면 **그 정보 창도 닫는다**
+    — 아이콘은 사라졌는데 설명만 떠 있으면 무엇을 가리키는지 알 수 없다(2026-12-01).
+  */
+  useEffect(() => {
+    if (!facilityPick) return;
+    const on = facilityKey ? facilityKey.split(",") : [];
+    if (!facilityBboxKey || on.indexOf(facilityPick.kind) === -1) setFacilityPick(null);
+  }, [facilityKey, facilityBboxKey, facilityPick]);
+
   // ── 단지 핀 ─────────────────────────────────────────────────────────────
   // 화면 영역이 바뀌면 그 안의 단지를 받는다. 가로·세로로 조금 넓게 받아 두어 살짝 움직일 때는
   // 다시 부르지 않는다(지도 서비스의 map-wfs.js 와 같은 방식).
@@ -487,13 +746,15 @@ function EstateMap({
     if (!bbox || zoom < PIN_ZOOM) return "";
     const pad = (bbox[2] - bbox[0]) * 0.25;
     const padY = (bbox[3] - bbox[1]) * 0.25;
-    // 1km 단위로 끊어 키를 만든다 — 조금 움직였을 때 같은 키가 되게 한다
-    const round = (v) => Math.round(v / 1000) * 1000;
+    // 1km 단위로 **바깥쪽으로** 끊어 키를 만든다 — 조금 움직였을 때 같은 키가 되게 하되,
+    // 크게 확대했을 때 양끝이 같은 값이 돼 상자가 납작해지지 않게 한다(주변시설과 같은 이유).
+    const down = (v) => Math.floor(v / 1000) * 1000;
+    const up = (v) => Math.ceil(v / 1000) * 1000;
     return [
-      round(bbox[0] - pad),
-      round(bbox[1] - padY),
-      round(bbox[2] + pad),
-      round(bbox[3] + padY),
+      down(bbox[0] - pad),
+      down(bbox[1] - padY),
+      up(bbox[2] + pad),
+      up(bbox[3] + padY),
     ].join(",");
   }, [bbox, zoom]);
 
@@ -767,9 +1028,15 @@ function EstateMap({
       )}
 
       {/*
-        배경지도 고르기 — 오른쪽 위(2026-11-25 사용자 요청). 미리보기는 **진짜 타일**이라
-        누르기 전에 어떤 그림인지 그대로 보인다.
+        오른쪽 위 묶음 — **배경지도 고르기 + 그 아래 조건**(2026-11-27 사용자 요청).
+
+        조건은 전에 왼쪽 위 검색창 옆에 있었는데, 검색·내 단지와 나란히 서 있어 **"찾는 것"과
+        "거르는 것"이 한 줄에 섞여** 보였다. 지도를 어떻게 볼지 정하는 것(배경지도)과 묶어
+        오른쪽에 두면 성격이 같은 것끼리 모인다.
+
+        조건 자체는 App 이 들고 있다(거르기는 화면에서 한다) — 여기서는 **자리만 내준다.**
       */}
+      <div style={rightStackStyle}>
       <div style={baseSwitchStyle} role="group" aria-label="배경지도 고르기">
         {BASE_MAPS.map((item) => {
           const on = baseMap === item.id;
@@ -793,6 +1060,8 @@ function EstateMap({
             </button>
           );
         })}
+      </div>
+        {filterSlot && <div style={filterSlotStyle}>{filterSlot}</div>}
       </div>
 
       {error && <div style={errorBadgeStyle}>{error}</div>}
@@ -867,6 +1136,90 @@ function EstateMap({
             {notePeek.aptNm}
           </span>
           <span style={notePeekBodyStyle}>{notePeek.note}</span>
+        </div>
+      )}
+
+      {/*
+        누른 주변시설의 정보 창(2026-11-27). 지도 서비스에서 시설을 눌렀을 때와 같은 내용
+        (종류 아이콘 · 이름)이다. **점 위에 뜨고** 닫기 단추가 있다.
+      */}
+      {facilityPick && (
+        <div
+          style={facilityCardStyle(
+            facilityPick,
+            cardShift,
+            streamWidth,
+            containerRef.current
+              ? { w: containerRef.current.clientWidth, h: containerRef.current.clientHeight }
+              : null
+          )}
+        >
+          {/*
+            **머리말이 손잡이다**(2026-12-01 사용자 요청). 본문까지 손잡이로 쓰면 주소를
+            긁어 복사할 수 없고, 영상 위에서는 재생 단추를 누를 수 없다.
+          */}
+          <div style={facilityCardHeadStyle} onPointerDown={startCardDrag("move")}>
+            <img
+              src={FACILITY_ICONS[facilityPick.kind]}
+              alt=""
+              style={facilityCardIconStyle}
+              draggable={false}
+            />
+            {/* 머리말은 지도 서비스와 같이 "<종류> 정보" — 이름은 아래 표의 첫 줄에 들어간다 */}
+            <span style={facilityCardTitleStyle}>{facilityLabel(facilityPick.kind)} 정보</span>
+            <button
+              type="button"
+              style={facilityCardCloseStyle}
+              // 닫기 단추 위에서는 끌기가 시작되지 않게 한다
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => setFacilityPick(null)}
+              aria-label="닫기"
+              title="닫기"
+            >
+              ✕
+            </button>
+          </div>
+
+          {/*
+            세부 항목 — 지도 서비스의 시설 팝업과 **같은 내용**이다(주소·전화번호 등).
+            **값이 없는 줄은 그리지 않는다** — "정보 없음" 이 늘어선 상자는 읽을 것이 없다.
+          */}
+          {facilityPick.info && (
+            <dl style={facilityInfoListStyle}>
+              {Object.keys(facilityPick.info)
+                .filter((key) => {
+                  const value = facilityPick.info[key];
+                  return value != null && String(value).trim() !== "";
+                })
+                .map((key) => (
+                  <div key={key} style={facilityInfoRowStyle}>
+                    <dt style={facilityInfoKeyStyle}>{key}</dt>
+                    <dd style={facilityInfoValStyle}>{String(facilityPick.info[key])}</dd>
+                  </div>
+                ))}
+            </dl>
+          )}
+
+          {/*
+            CCTV 는 **그 자리에서 영상을 튼다**(2026-12-01 사용자 요청). 지도 서비스의 CCTV
+            팝업과 같다 — 주소를 글로 적어 주면 눌러서 나가야 하고, 그 주소는 두 시간이면
+            만료돼 나중에 쓸 수도 없다. 창을 닫으면 `FacilityStream` 이 연결을 끊는다.
+          */}
+          {facilityPick.stream && (
+            <>
+              <FacilityStream url={facilityPick.stream} />
+              {/*
+                오른쪽 아래 모서리를 끌면 **가로만** 넓어진다 — 세로는 영상 비율(3:2)이
+                정하므로, 양쪽을 다 받으면 비율이 틀어져 검은 띠가 생긴다.
+              */}
+              <div
+                style={facilityResizeStyle}
+                onPointerDown={startCardDrag("resize")}
+                title="끌어서 크기 조절"
+                aria-hidden="true"
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -1088,9 +1441,8 @@ const NOTE_PEEK_WIDTH = 236;
  * 이 저장소는 이미지 파일을 들이지 않는 구성이다.
  *
  * <p><b>지형은 VWorld 가 주지 않는다.</b> `2d/terrain` 은 404 이고 2D 서비스에는 Base · Satellite ·
- * Hybrid · midnight 뿐이다(2026-11-25 직접 확인). 그래서 지형만 <b>OpenTopoMap</b>(등고선 + 음영,
- * 키가 필요 없고 CC-BY-SA)을 쓴다. 최대 배율이 17 이라 18 에서는 17 타일을 늘려 보여 준다
- * (OpenLayers 가 `maxZoom` 을 넘는 배율에서 가장 가까운 타일을 끌어다 쓴다).
+ * Hybrid · midnight 뿐이다(2026-11-25 직접 확인). 그래서 지형만 <b>Esri World_Topo_Map</b> 을 쓴다
+ * (2026-11-27 교체 — 그 전 OpenTopoMap 은 타일 대신 HTML 을 돌려주게 됐다).
  * <b>국내 서버가 아니라 조금 느리다</b> — 기본값으로 두지 말 것.
  *
  * <p>위성은 <b>하이브리드(지명·경계)를 함께 켠다</b> — 위성만 보면 어디가 어디인지 알 수 없다.
@@ -1109,7 +1461,8 @@ const BASE_MAPS = [
   {
     id: "terrain",
     label: "지형",
-    thumb: "https://tile.opentopomap.org/12/3492/1586.png",
+    thumb:
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/12/1586/3492",
   },
 ];
 
@@ -1140,12 +1493,25 @@ function buildBaseLayers() {
         maxZoom: 19,
       }),
     }),
+    /*
+      지형 — **OpenTopoMap 에서 Esri 로 바꿨다**(2026-11-27).
+
+      `tile.opentopomap.org` 가 타일 대신 **HTML 한 장**("Human verification")을 돌려주기
+      시작했다. HTTP 는 200 이고 `Content-Type` 도 `image/jpeg` 라 상태만 봐서는 멀쩡해
+      보이는데, 실제 바이트는 `<!DOCTYPE html>` 이라 그림이 뜨지 않는다 — **타일을 확인할
+      때는 상태 코드가 아니라 앞 4바이트(PNG 89504E47 · JPEG FFD8FF)를 볼 것.**
+
+      Esri 의 `World_Topo_Map` 은 음영 기복에 지명·도로가 함께 있어 지형도로 읽힌다.
+      **주소 순서가 `{z}/{y}/{x}` 로 다르다**(x·y 가 바뀌어 있다 — 바꾸면 엉뚱한 곳이 뜬다).
+      최대 배율도 19 라 종전(17)처럼 늘려 쓰지 않아도 된다.
+    */
     terrain: new TileLayer({
       source: new XYZ({
-        url: "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+        url:
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
         crossOrigin: "anonymous",
-        attributions: "OpenTopoMap (CC-BY-SA) · OpenStreetMap",
-        maxZoom: 17,
+        attributions: "Esri · HERE · Garmin · FAO · NOAA · USGS",
+        maxZoom: 19,
       }),
     }),
   };
@@ -1381,6 +1747,66 @@ function markerIcon(label, selected, mark) {
   return icon;
 }
 
+/*
+  주변시설 점의 모양. **종류마다 색이 다르고 그 색은 레이어 단추의 점과 같다**
+  (`FacilityLayers.FACILITY_KINDS` 한 곳에서 가져온다) — 두 곳에 적어 두면 범례와 지도가 어긋난다.
+
+  글자를 적지 않는다. 한 화면에 수백 개가 뜨는데 이름까지 붙이면 단지 가격이 읽히지 않는다.
+  이름은 마우스를 올렸을 때(툴팁) 보여 준다.
+*/
+const FACILITY_ICONS = {};
+FACILITY_KINDS.forEach((item) => {
+  FACILITY_ICONS[item.id] = item.img;
+});
+
+const FACILITY_LABELS = {};
+FACILITY_KINDS.forEach((item) => {
+  FACILITY_LABELS[item.id] = item.label;
+});
+
+function facilityLabel(kind) {
+  return FACILITY_LABELS[kind] || "시설";
+}
+
+const facilityIconCache = {};
+
+/*
+  **아이콘 아래에 이름을 적는다**(2026-11-27 사용자 요청) — 지도 서비스와 같은 모양이다.
+
+  **레이어가 보이는 동안에는 늘 적는다.** 처음에는 16 이상에서만 적었는데, 조금만 줄여도
+  이름이 사라져 "무엇인지 알 수 없는 점" 이 됐다(사용자 지적). 어차피 레이어 자체가 14.5
+  이상에서만 나오고, 겹치는 글자는 `declutter` 가 정리하므로 배율로 또 막을 이유가 없다.
+*/
+
+function facilityStyle(feature) {
+  const kind = feature.get("kind");
+  if (!facilityIconCache[kind]) {
+    facilityIconCache[kind] = new Icon({
+      src: FACILITY_ICONS[kind],
+      // 지도 서비스와 같이 **아이콘 아래 끝이 그 자리**를 가리킨다
+      anchor: [0.5, 1],
+      scale: 0.75,
+      // 겹쳐도 아이콘은 늘 그린다 — 정리 대상은 글자뿐이다
+      declutterMode: "none",
+    });
+  }
+  const name = feature.get("name") || "";
+  return new Style({
+    image: facilityIconCache[kind],
+    text: name
+      ? new Text({
+          text: name.length > 12 ? name.slice(0, 11) + "…" : name,
+          font: "600 11px Pretendard, system-ui, sans-serif",
+          offsetY: 6,
+          textBaseline: "top",
+          fill: new Fill({ color: "#1b2f52" }),
+          // 흰 테두리를 둘러 어떤 배경지도 위에서도 글자가 읽힌다
+          stroke: new Stroke({ color: "rgba(255,255,255,0.92)", width: 3 }),
+        })
+      : undefined,
+  });
+}
+
 /**
  * 핀 하나의 모양. <b>조건에 맞지 않으면 `null` 을 돌려 아예 그리지 않는다</b> — 핀을 지웠다
  * 다시 받으면 지도가 멈칫거리고, 안 그린 핀은 클릭 판정에도 걸리지 않아 이 방법이 안전하다.
@@ -1409,6 +1835,168 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks) {
     zIndex: isSelected ? 20 : mark && mark.hit ? 15 : mark && (mark.fav || mark.note) ? 10 : 1,
   });
 }
+
+/*
+  주변시설 정보 창. **점 바로 위에 뜬다**(아이콘이 점 아래 끝을 가리키므로 그만큼 더 올린다).
+  좌우로는 지도 밖으로 나가지 않게 양끝에서 민다.
+*/
+/*
+  시설 정보 창의 자리(2026-11-27 고침). **아이콘 바로 옆에 붙인다** — 처음에는 위로 160px 올렸는데
+  어느 아이콘을 누른 것인지 알 수 없을 만큼 떨어져 보였다(사용자 지적).
+
+  아이콘은 **아래 끝**이 그 자리를 가리키므로(24px 높이), 세로는 아이콘 위쪽에 맞추고 가로는
+  오른쪽에 둔다. 다만 **화면 오른쪽 끝이나 아래쪽**에서는 그대로 두면 잘리므로 그때만 반대편으로
+  넘긴다. 폭·높이는 재지 않고 상수로 가늠한다 — 그리기 전에 치수를 알 수 없기 때문이다.
+*/
+const FACILITY_CARD_W = 248;
+/*
+  CCTV 창은 **기본을 400px 로 키우고 끌어서 더 키울 수 있게** 했다(2026-12-01 사용자 요청:
+  "크게 해 주던지 조절할 수 있게 해 주던지"). 둘 다 한 이유 —
+  처음부터 큰 편이 낫지만(320px 에서는 차로가 구분되지 않는다) 지도를 가리는 정도는
+  사람마다 다르다. 기본을 키우면 대부분 손댈 일이 없고, 더 보고 싶은 사람만 끌면 된다.
+  높이는 영상 비율(3:2)이 정하므로 **가로만** 조절한다.
+*/
+const FACILITY_CARD_VIDEO_W = 400;
+const FACILITY_CARD_MIN_W = 300;
+const FACILITY_CARD_MAX_W = 900;
+// 맞춰 둔 크기를 다음에 누를 때도 쓴다(새로 고치면 기본값)
+let lastStreamWidth = FACILITY_CARD_VIDEO_W;
+
+/*
+  정보 창이 붙는 자리(아이콘 기준). **지도 칸 기준**으로 잰다(`box`) — 카드가 지도 칸 안에
+  놓이고 `pick.left/top` 도 지도 칸 기준이기 때문이다. 창(window) 크기로 재면 헤더 높이만큼
+  어긋나 아래쪽에서 "위로 올리기" 판단이 늦어진다. 칸을 아직 모르면 창 크기로 어림한다.
+
+  **자리는 늘 "기본 크기" 로 잡는다**(`baseW`·`tall`). 지금 늘어난 크기로 잡으면 모서리를
+  끄는 동안 자리가 같이 움직여 **창이 위아래로 튀고 왼쪽으로 밀린다**(2026-12-01 실제 발생:
+  오른쪽으로 끌었는데 오른쪽 끝은 그대로고 왼쪽 끝이 밀려났다). 크기를 키우면 왼쪽 위
+  모서리는 그대로 두고 **오른쪽·아래로 자라는** 쪽이 예상에 맞는다.
+
+  `pinned` = 사용자가 한 번이라도 끌어 옮긴 창. 그때부터는 **넘기기(flip)를 하지 않는다** —
+  화면 끝에 가까워질 때마다 반대쪽으로 튀어, 일부러 놓아 둔 자리가 무너진다(실제 발생:
+  지도를 조금 끌었더니 창이 가로로 333px 날아갔다).
+*/
+const facilityAnchor = (pick, box, pinned) => {
+  const vw = (box && box.w) || (typeof window === "undefined" ? 1200 : window.innerWidth);
+  const vh = (box && box.h) || (typeof window === "undefined" ? 800 : window.innerHeight);
+  if (pinned) return { left: pick.left + 12, top: pick.top - 28 };
+  const baseW = pick.stream ? FACILITY_CARD_VIDEO_W : FACILITY_CARD_W;
+  const tall = pick.stream ? Math.round((FACILITY_CARD_VIDEO_W * 2) / 3) + 100 : 180;
+  // 오른쪽에 자리가 없으면 아이콘 왼쪽으로 넘긴다
+  const toLeft = pick.left + 14 + baseW > vw - 16;
+  // 아래쪽에 가까우면 아이콘 위로 올린다(대략적인 높이로 가늠한다)
+  const toUp = pick.top + tall > vh - 16;
+  return {
+    left: toLeft ? Math.max(8, pick.left - baseW - 12) : pick.left + 12,
+    top: toUp ? Math.max(8, pick.top - tall - 20) : Math.max(8, pick.top - 28),
+  };
+};
+
+const facilityCardStyle = (pick, shift, streamWidth, box) => {
+  const vw = (box && box.w) || (typeof window === "undefined" ? 1200 : window.innerWidth);
+  const vh = (box && box.h) || (typeof window === "undefined" ? 800 : window.innerHeight);
+  const width = pick.stream ? streamWidth : FACILITY_CARD_W;
+  const anchor = facilityAnchor(pick, box, shift.pinned);
+  /*
+    끌어 옮긴 뒤에도 **화면 밖으로 완전히 내보내지는 않는다** — 손잡이(머리말)가 남아
+    있어야 다시 끌어올 수 있다.
+  */
+  const clampedLeft = Math.min(Math.max(anchor.left + shift.x, 80 - width), vw - 80);
+  const clampedTop = Math.min(Math.max(anchor.top + shift.y, 8), vh - 48);
+  return {
+    position: "absolute",
+    left: clampedLeft,
+    top: clampedTop,
+    zIndex: 12,
+    width: width + "px",
+    boxSizing: "border-box",
+    padding: "0.55rem 0.6rem 0.6rem",
+    borderRadius: "10px",
+    background: colors.surfaceSolid,
+    border: `1px solid ${colors.lineStrong}`,
+    boxShadow: colors.shadow,
+  };
+};
+
+const facilityCardHeadStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.45rem",
+  // 끌 수 있다는 것이 커서로 보이게. 끄는 동안 글자가 선택되면 파랗게 번진다.
+  cursor: "grab",
+  userSelect: "none",
+  touchAction: "none",
+};
+
+/*
+  크기 조절 손잡이. 카드 오른쪽 아래 **모서리에 겹쳐** 둔다 — 자리를 따로 차지하면
+  작은 카드에서 한 줄이 더 늘어난다. 빗금 두 줄로 "여기를 끌 수 있다" 만 알린다.
+*/
+const facilityResizeStyle = {
+  position: "absolute",
+  right: "2px",
+  bottom: "2px",
+  width: "16px",
+  height: "16px",
+  cursor: "nwse-resize",
+  touchAction: "none",
+  borderRight: `2px solid ${colors.lineStrong}`,
+  borderBottom: `2px solid ${colors.lineStrong}`,
+  borderBottomRightRadius: "8px",
+  opacity: 0.8,
+};
+
+const facilityInfoListStyle = {
+  margin: "0.5rem 0 0",
+  paddingTop: "0.45rem",
+  borderTop: `1px solid ${colors.line}`,
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.22rem",
+};
+
+const facilityInfoRowStyle = { display: "flex", gap: "0.4rem", alignItems: "baseline" };
+
+const facilityInfoKeyStyle = {
+  margin: 0,
+  width: "4.4rem",
+  flexShrink: 0,
+  fontSize: "0.7rem",
+  color: colors.textFaint,
+};
+
+const facilityInfoValStyle = {
+  margin: 0,
+  flex: 1,
+  minWidth: 0,
+  fontSize: "0.74rem",
+  lineHeight: 1.45,
+  color: colors.textSoft,
+  wordBreak: "break-all",
+  // 운영시간은 요일마다 줄이 바뀐다 — 서버가 넣은 줄바꿈을 살린다
+  whiteSpace: "pre-line",
+};
+
+const facilityCardIconStyle = { width: "22px", height: "22px", objectFit: "contain", flexShrink: 0 };
+
+const facilityCardTitleStyle = {
+  flex: 1,
+  minWidth: 0,
+  fontSize: "0.8rem",
+  fontWeight: 700,
+  color: colors.text,
+};
+
+const facilityCardCloseStyle = {
+  border: "none",
+  background: "transparent",
+  color: colors.textFaint,
+  fontSize: "0.75rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+  padding: "0 0.1rem",
+  flexShrink: 0,
+};
 
 const wrapStyle = {
   position: "relative",
@@ -1465,10 +2053,29 @@ const levelToastHiddenStyle = {
   **미리보기를 그림 파일이 아니라 진짜 타일로** 쓴다(`BASE_MAPS`). 아이콘을 그려 넣으면 실제
   지도와 달라지고, 이 저장소는 이미지 파일을 들이지 않는 구성이다.
 */
-const baseSwitchStyle = {
+// 오른쪽 위에 세로로 쌓는 칸. 배경지도와 조건이 **오른쪽 끝을 맞춰** 선다.
+const rightStackStyle = {
   position: "absolute",
   top: "0.75rem",
   right: "0.75rem",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-end",
+  gap: "0.4rem",
+  zIndex: 4,
+};
+
+// 조건은 펼친 목록이 지도 위로 떠야 해서 자리만 잡아 준다(목록 위치는 PinFilter 가 정한다)
+// 조건과 주변시설을 **세로로** 쌓는다(가로로 두면 좁은 화면에서 지도를 가린다)
+const filterSlotStyle = {
+  position: "relative",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-end",
+  gap: "0.4rem",
+};
+
+const baseSwitchStyle = {
   display: "flex",
   gap: "0.3rem",
   padding: "0.3rem",
@@ -1476,7 +2083,6 @@ const baseSwitchStyle = {
   background: colors.surface,
   border: `1px solid ${colors.line}`,
   boxShadow: colors.shadowSoft,
-  zIndex: 4,
 };
 
 const baseItemStyle = {

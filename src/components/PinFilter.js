@@ -119,7 +119,7 @@ function PinFilter({ filter, onChange, shown, total }) {
   };
 
   return (
-    <div style={wrapStyle} ref={boxRef}>
+    <div style={open ? wrapOpenStyle : wrapStyle} ref={boxRef}>
       <button
         type="button"
         style={active > 0 ? buttonActiveStyle : buttonStyle}
@@ -186,7 +186,19 @@ export default PinFilter;
 
 // ── 스타일 — 색은 전부 `theme.js` 에서 가져온다(직접 적지 말 것) ──────────────────
 
-const wrapStyle = { position: "relative", display: "flex", alignItems: "center", gap: "0.5rem" };
+/*
+  **조건과 주변시설은 폭·높이·테두리를 맞춘다**(2026-11-27 사용자 요청). 오른쪽에 세로로 쌓여
+  있는데 폭이 다르면 들쭉날쭉해 보인다. 값은 `FACILITY_CONTROL_WIDTH` 한 곳에서 가져온다.
+
+  **열려 있을 때는 위로 올린다.** 아래 형제(주변시설)가 나중에 그려져, 올리지 않으면 펼친
+  목록이 그 단추에 가린다(2026-11-27 사용자 지적).
+*/
+// 글자가 들어갈 만큼만. 넓게 잡으면 **오른쪽에 빈 칸이 남아** 허전하다(2026-11-27 사용자 지적).
+export const CONTROL_WIDTH = "7.5rem";
+
+const wrapStyle = { position: "relative", display: "flex", justifyContent: "flex-end" };
+
+const wrapOpenStyle = { ...wrapStyle, zIndex: 40 };
 
 const buttonStyle = {
   display: "inline-flex",
@@ -194,6 +206,8 @@ const buttonStyle = {
   gap: "0.35rem",
   // 검색창과 **같은 높이**를 받는다(`theme.js` 의 rowHeight)
   height: rowHeight,
+  width: CONTROL_WIDTH,
+  justifyContent: "flex-start",
   boxSizing: "border-box",
   padding: "0 0.75rem",
   borderRadius: "999px",
@@ -204,6 +218,7 @@ const buttonStyle = {
   fontWeight: 500,
   fontFamily: "inherit",
   cursor: "pointer",
+  whiteSpace: "nowrap",
   boxShadow: colors.shadowSoft,
 };
 
@@ -240,10 +255,14 @@ const summaryStyle = {
 
 const summaryNumStyle = { color: colors.accent };
 
+/*
+  펼친 목록은 **오른쪽 끝을 맞춰** 아래로 연다(2026-11-27). 조건이 지도 오른쪽 위로 옮겨 가면서,
+  왼쪽을 맞추면(`left: 0`) 목록이 지도 밖으로 삐져나가 잘린다.
+*/
 const panelStyle = {
   position: "absolute",
   top: "calc(100% + 0.5rem)",
-  left: 0,
+  right: 0,
   width: "min(21rem, calc(100vw - 8rem))",
   padding: "0.9rem 1rem 1rem",
   borderRadius: "12px",
