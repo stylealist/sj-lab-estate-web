@@ -366,6 +366,10 @@ export const fetchReviewFileBlob = (aptSeq, fileId) =>
     return res.blob();
   });
 
+/** 첨부 한 줄 설명. 비워 저장하면 지운다(메모와 같은 규칙). */
+export const saveReviewFileCaption = (aptSeq, fileId, caption) =>
+  send("PUT", `/member/reviews/${encodeURIComponent(aptSeq)}/files/${fileId}`, { caption });
+
 export const deleteReviewFile = (aptSeq, fileId) =>
   send("DELETE", `/member/reviews/${encodeURIComponent(aptSeq)}/files/${fileId}`);
 

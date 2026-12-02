@@ -475,7 +475,8 @@ function ReviewCard({ row, onOpen }) {
         {row.visit_date ? ` · ${row.visit_date} 방문` : ""}
       </div>
       <dl style={reviewListStyle}>
-        {REVIEW_ITEMS.map((item) => (
+        {/* 그 기록에 없는 항목(예: 컬럼을 더하기 전의 주차)은 줄을 그리지 않는다 */}
+        {REVIEW_ITEMS.filter((item) => row[item.key] !== undefined).map((item) => (
           <div key={item.key} style={reviewRowStyle}>
             <dt style={reviewKeyStyle}>{item.label}</dt>
             <dd style={reviewValStyle}>

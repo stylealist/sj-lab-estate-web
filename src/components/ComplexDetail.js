@@ -58,6 +58,7 @@ function ComplexDetail({
   targetReady,
   reviewReady,
   reviewFileReady,
+  reviewExtraReady,
   onMemberChanged,
 }) {
   const [detail, setDetail] = useState(null);
@@ -238,6 +239,7 @@ function ComplexDetail({
             aptSeq={aptSeq}
             reviewReady={reviewReady}
             fileReady={reviewFileReady}
+            extraReady={reviewExtraReady}
             onChanged={handleMemberChanged}
           />
           <button

@@ -192,6 +192,8 @@ function App() {
   const [reviewReady, setReviewReady] = useState(false);
   // 사진·동영상은 표가 또 하나다 — 점수만 쓰는 상태도 정상이라 따로 둔다
   const [reviewFileReady, setReviewFileReady] = useState(false);
+  // 주차 점수·사진 설명은 나중에 더한 칸이라 또 따로 둔다(2026-12-02)
+  const [reviewExtraReady, setReviewExtraReady] = useState(false);
   /*
     카카오 동의 화면에서 **방금 돌아왔는지**. 돌아오면 주소에 `?code=...` 가 붙어 있고,
     그 값을 서버에 한 번 넘기면 연결이 끝난다(토큰은 서버가 받아 보관한다 — 화면은 만지지 않는다).
@@ -289,12 +291,14 @@ function App() {
         setTargetReady(Boolean(info && info.target_ready));
         setReviewReady(Boolean(info && info.review_ready));
         setReviewFileReady(Boolean(info && info.review_file_ready));
+        setReviewExtraReady(Boolean(info && info.review_extra_ready));
       })
       .catch(() => {
         setMemberReady(false);
         setTargetReady(false);
         setReviewReady(false);
         setReviewFileReady(false);
+        setReviewExtraReady(false);
       });
   }, []);
 
@@ -829,6 +833,7 @@ function App() {
                     targetReady={targetReady}
                     reviewReady={reviewReady}
                     reviewFileReady={reviewFileReady}
+                    reviewExtraReady={reviewExtraReady}
                     onMemberChanged={() => setMemberReload((prev) => prev + 1)}
                   />
                 ) : null

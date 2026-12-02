@@ -241,7 +241,14 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                       )
                     }
                   />
-                  {REVIEW_ITEMS.map((item) => (
+                  {/*
+                    **아무도 매기지 않은 항목은 줄을 그리지 않는다**(2026-12-02). 주차처럼
+                    나중에 더한 항목은 컬럼이 없는 DB 에서 늘 비어 있어, 그대로 두면
+                    "-" 만 늘어선 줄이 영영 남는다.
+                  */}
+                  {REVIEW_ITEMS.filter((item) =>
+                    rows.some((r) => r.review && r.review[item.key])
+                  ).map((item) => (
                     <Row
                       key={item.key}
                       label={item.label}

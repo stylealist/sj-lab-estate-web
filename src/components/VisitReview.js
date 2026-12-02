@@ -7,6 +7,7 @@ import {
   fetchReviewFileBlob,
   isLoggedIn,
   saveReview,
+  saveReviewFileCaption,
   uploadReviewFile,
 } from "../api";
 import { colors, input, primaryButton } from "../theme";
@@ -30,11 +31,17 @@ import { colors, input, primaryButton } from "../theme";
   안 난다 — "주차 빡빡함" 이 어느 정도였는지는 사진 한 장이 글 열 줄보다 빠르다.
 */
 
+/*
+  **주차는 나중에 더한 항목이다**(2026-12-02). 컬럼이 아직 없는 DB 에서는 서버가 빼고
+  돌려주므로, 화면도 `extraReady` 일 때만 입력칸을 그린다. 보여 주는 쪽(비교 창·마이페이지)은
+  값이 있는 기록에만 줄을 그려 자연히 숨겨진다.
+*/
 export const REVIEW_ITEMS = [
   { key: "score_traffic", label: "교통" },
   { key: "score_school", label: "학군" },
   { key: "score_quiet", label: "소음" },
   { key: "score_manage", label: "관리" },
+  { key: "score_parking", label: "주차", extra: true },
 ];
 
 const PHOTO_MAX_MB = 10;
@@ -51,16 +58,15 @@ export function Stars({ value, size }) {
   );
 }
 
-const blankDraft = () => ({
-  score_traffic: 0,
-  score_school: 0,
-  score_quiet: 0,
-  score_manage: 0,
-  visit_date: "",
-  remark: "",
-});
+const blankDraft = () => {
+  const base = { visit_date: "", remark: "" };
+  REVIEW_ITEMS.forEach((item) => {
+    base[item.key] = 0;
+  });
+  return base;
+};
 
-function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, onChanged }) {
+function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, extraReady, onChanged }) {
   const [open, setOpen] = useState(false);
   const [row, setRow] = useState(null);
   const [draft, setDraft] = useState(blankDraft);
@@ -72,6 +78,8 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, onChanged }
   // 크게 보고 있는 첨부(2026-12-01 사용자 지적: "사진이 너무 작아서 보이질 않아")
   const [viewing, setViewing] = useState(null);
   const rootRef = useRef(null);
+  // 입력칸을 그릴 항목 — 주차는 컬럼이 있을 때만(2026-12-02)
+  const items = extraReady ? REVIEW_ITEMS : REVIEW_ITEMS.filter((x) => !x.extra);
   const photoInputRef = useRef(null);
   const videoInputRef = useRef(null);
 
@@ -193,6 +201,19 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, onChanged }
       .finally(() => setBusyFile(false));
   };
 
+  /** 첨부 설명을 저장한다. 목록도 바로 고쳐 썸네일 글자가 따라 바뀐다. */
+  const saveCaption = (fileId, caption) =>
+    saveReviewFileCaption(aptSeq, fileId, caption).then((row) => {
+      const next = (row && row.caption) || "";
+      setFiles((prev) =>
+        prev.map((f) => (String(f.file_id) === String(fileId) ? { ...f, caption: next } : f))
+      );
+      setViewing((prev) =>
+        prev && String(prev.file_id) === String(fileId) ? { ...prev, caption: next } : prev
+      );
+      return next;
+    });
+
   const dropFile = (fileId) => {
     setBusyFile(true);
     deleteReviewFile(aptSeq, fileId)
@@ -272,7 +293,7 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, onChanged }
                 <span style={popHintStyle}>안 본 항목은 비워 두세요 · 소음은 조용할수록 높게</span>
               </div>
 
-          {REVIEW_ITEMS.map((item) => (
+          {items.map((item) => (
             <div key={item.key} style={rowStyle}>
               <span style={rowLabelStyle}>{item.label}</span>
               <span style={starRowStyle}>
@@ -417,7 +438,14 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, onChanged }
         )}
 
       {viewing && (
-        <FileViewer aptSeq={aptSeq} file={viewing} onClose={() => setViewing(null)} />
+        <FileViewer
+          aptSeq={aptSeq}
+          file={viewing}
+          /* 설명 칸이 없는 DB 에서는 입력칸을 그리지 않는다 */
+          canCaption={extraReady}
+          onCaption={saveCaption}
+          onClose={() => setViewing(null)}
+        />
       )}
     </div>
   );
@@ -475,6 +503,8 @@ function FileThumb({ aptSeq, file, onDrop, onOpen }) {
           )}
         </button>
       )}
+      {/* 설명이 있으면 아래에 한 줄로 깐다 — 사진이 쌓이면 "이게 어디였지" 가 된다 */}
+      {file.caption && <span style={thumbCaptionStyle}>{file.caption}</span>}
       <button
         type="button"
         style={thumbDropStyle}
@@ -493,9 +523,17 @@ function FileThumb({ aptSeq, file, onDrop, onOpen }) {
   접고 펴는 데 `transform` 을 쓰는데, transform 이 걸린 요소는 그 안의 `position: fixed` 를
   가두는 기준이 된다(비교 창에서 겪은 것과 같은 함정).
 */
-function FileViewer({ aptSeq, file, onClose }) {
+function FileViewer({ aptSeq, file, canCaption, onCaption, onClose }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
+  const [caption, setCaption] = useState(file.caption || "");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setCaption(file.caption || "");
+    setSaved(false);
+  }, [file.file_id, file.caption]);
 
   useEffect(() => {
     let alive = true;
@@ -543,6 +581,40 @@ function FileViewer({ aptSeq, file, onClose }) {
           <video src={url} style={viewerMediaStyle} controls autoPlay />
         ) : (
           <img src={url} alt={file.file_name} style={viewerMediaStyle} />
+        )}
+        {/*
+          **설명은 크게 보는 창에서 적는다**(2026-12-02). 썸네일 아래에 칸을 두면 작은 칸이
+          줄줄이 늘어서 사진을 훑기 어렵다. 여기는 그 사진을 보고 있는 자리라 적기도 쉽다.
+        */}
+        {canCaption && (
+          <div style={captionRowStyle}>
+            <input
+              type="text"
+              style={captionInputStyle}
+              value={caption}
+              maxLength={200}
+              placeholder="한 줄 설명 (예: 지하주차장 입구)"
+              onChange={(event) => {
+                setCaption(event.target.value);
+                setSaved(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              /* 글자마다 보내지 않는다 — 칸을 벗어날 때만(메모와 같은 규칙) */
+              onBlur={() => {
+                if ((file.caption || "") === caption.trim()) return;
+                setSaving(true);
+                onCaption(file.file_id, caption.trim())
+                  .then(() => setSaved(true))
+                  .catch(() => setSaved(false))
+                  .finally(() => setSaving(false));
+              }}
+            />
+            <span style={captionHintStyle}>
+              {saving ? "저장 중…" : saved ? "저장했습니다" : "칸을 벗어나면 저장됩니다"}
+            </span>
+          </div>
         )}
       </div>
     </div>,
@@ -800,6 +872,32 @@ const viewerMediaStyle = {
   display: "block",
 };
 const viewerMsgStyle = { color: colors.textFaint, fontSize: "0.85rem", textAlign: "center" };
+
+const captionRowStyle = { display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.1rem" };
+const captionInputStyle = {
+  ...input,
+  flex: 1,
+  minWidth: 0,
+  padding: "0.45rem 0.6rem",
+  fontSize: "0.85rem",
+};
+const captionHintStyle = { fontSize: "0.72rem", color: colors.textFaint, flexShrink: 0 };
+
+const thumbCaptionStyle = {
+  position: "absolute",
+  left: 0,
+  right: 0,
+  bottom: 0,
+  padding: "0.2rem 0.35rem",
+  fontSize: "0.68rem",
+  lineHeight: 1.3,
+  color: "#fff",
+  background: "rgba(4, 9, 20, 0.66)",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  pointerEvents: "none",
+};
 const thumbFailStyle = { fontSize: "0.62rem", color: colors.textFaint, textAlign: "center" };
 const thumbDropStyle = {
   position: "absolute",
