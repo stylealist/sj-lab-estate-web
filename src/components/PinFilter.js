@@ -17,7 +17,20 @@ import { chip, chipOn, colors, ghostButton, hint, label, pill, rowHeight } from 
  */
 
 /** 거르개가 꺼진 상태. `App.js` 의 초기값이자 "전체" 로 되돌릴 때 쓰는 값이다. */
-export const EMPTY_PIN_FILTER = { pyeong: "", price: "", age: "" };
+export const EMPTY_PIN_FILTER = { pyeong: "", price: "", age: "", mine: "" };
+
+/*
+  **내 기록으로 거르기**(2026-12-02 사용자 요청). 임장 기록을 남기는 이유가 "열 단지를
+  고르는 것" 이라, 가 본 곳만 모아 보는 길이 있어야 한다.
+
+  이 조건만 **단지 속성이 아니라 내 기록**을 본다 — 그래서 판정 함수가 `marks` 를 함께 받는다.
+  로그인하지 않았거나 표가 없으면 화면이 이 줄을 아예 그리지 않는다.
+*/
+const MINE_OPTIONS = [
+  ["", "전체"],
+  ["review", "가 본 곳"],
+  ["favorite", "관심 단지"],
+];
 
 /** 분양 평형 구간(㎡ 가 아니라 평). 서버가 보내는 `main_pyeong` 과 같은 기준이다. */
 const PYEONG_OPTIONS = [
@@ -57,8 +70,16 @@ function parseRange(value) {
  * 핀 하나가 조건에 맞는지. <b>`EstateMap` 의 스타일 함수가 이 함수를 쓴다</b> —
  * 거르개 UI 와 판정을 한곳에 두어야 "화면에 적힌 개수"와 "지도에 보이는 핀"이 어긋나지 않는다.
  */
-export function pinMatchesFilter(props, filter, thisYear) {
+export function pinMatchesFilter(props, filter, thisYear, marks) {
   if (!filter) return true;
+  if (filter.mine) {
+    // 표시를 아직 못 받았으면 거르지 않는다 — 받는 사이에 핀이 통째로 사라지면 안 된다
+    if (marks) {
+      const aptSeq = props.apt_seq;
+      if (filter.mine === "review" && !(marks.reviews && marks.reviews[aptSeq])) return false;
+      if (filter.mine === "favorite" && !(marks.favorites && marks.favorites[aptSeq])) return false;
+    }
+  }
   const rentOnly = props.trade_available === false;
 
   const pyeong = parseRange(filter.pyeong);
@@ -88,10 +109,10 @@ export function pinMatchesFilter(props, filter, thisYear) {
 
 /** 고른 조건이 몇 개인지 — 접었을 때 단추에 숫자로 띄운다. */
 function countActive(filter) {
-  return [filter.pyeong, filter.price, filter.age].filter(Boolean).length;
+  return [filter.pyeong, filter.price, filter.age, filter.mine].filter(Boolean).length;
 }
 
-function PinFilter({ filter, onChange, shown, total }) {
+function PinFilter({ filter, onChange, shown, total, mineReady }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
   const active = countActive(filter);
@@ -144,6 +165,9 @@ function PinFilter({ filter, onChange, shown, total }) {
           <Row label="평형" options={PYEONG_OPTIONS} value={filter.pyeong} onPick={(v) => pick("pyeong", v)} />
           <Row label="가격" options={PRICE_OPTIONS} value={filter.price} onPick={(v) => pick("price", v)} />
           <Row label="연식" options={AGE_OPTIONS} value={filter.age} onPick={(v) => pick("age", v)} />
+          {mineReady && (
+            <Row label="내 기록" options={MINE_OPTIONS} value={filter.mine} onPick={(v) => pick("mine", v)} />
+          )}
 
           <p style={noteStyle}>
             지금 화면에 받아 온 단지 안에서 거릅니다. <b>가격</b>을 고르면 매매 기록이 없는

@@ -739,9 +739,39 @@ function EstateMap({
     if (!facilityBboxKey || on.indexOf(facilityPick.kind) === -1) setFacilityPick(null);
   }, [facilityKey, facilityBboxKey, facilityPick]);
 
+  /*
+    관심·목표가·메모·임장을 남긴 단지 키를 **한 줄로** 모은다. 서버에 보내 "먼저 고르게" 하는
+    값이라, 내용이 같으면 문자열도 같아야 한다(바뀔 때만 다시 불러야 하므로 정렬해 둔다).
+  */
+  const markedKeys = useMemo(() => {
+    if (!memberMarks) return "";
+    const set = {};
+    Object.keys(memberMarks.favorites || {}).forEach((key) => {
+      set[key] = true;
+    });
+    Object.keys(memberMarks.notes || {}).forEach((key) => {
+      set[key] = true;
+    });
+    Object.keys(memberMarks.targets || {}).forEach((key) => {
+      set[key] = true;
+    });
+    Object.keys(memberMarks.reviews || {}).forEach((key) => {
+      set[key] = true;
+    });
+    return Object.keys(set).sort().join(",");
+  }, [memberMarks]);
+
   // ── 단지 핀 ─────────────────────────────────────────────────────────────
   // 화면 영역이 바뀌면 그 안의 단지를 받는다. 가로·세로로 조금 넓게 받아 두어 살짝 움직일 때는
   // 다시 부르지 않는다(지도 서비스의 map-wfs.js 와 같은 방식).
+  /*
+    **배율이 낮으면 핀을 아예 받지 않는다.** 시·도가 보이는 화면에 단지를 뿌리면 지도가
+    읽히지 않는다 — 그 구간은 지역 색칠이 주인공이다.
+
+    2026-12-02 에 "내 단지만이라도 띄우자" 로 바꿨다가 **되돌렸다**(사용자 지적: "아파트가
+    보이지 않아야 하는 뷰에서도 즐겨찾기한 단지가 보인다"). 배율이 단계를 정한다는 규칙에
+    예외를 두면 그 화면이 무엇을 보여 주는 곳인지가 흐려진다.
+  */
   const pinBboxKey = useMemo(() => {
     if (!bbox || zoom < PIN_ZOOM) return "";
     const pad = (bbox[2] - bbox[0]) * 0.25;
@@ -770,6 +800,12 @@ function EstateMap({
       fromYm,
       toYm,
       limit: probeOnly ? 1 : PIN_LIMIT,
+      /*
+        **내가 담아 둔 단지를 함께 보낸다**(2026-12-02 사용자 지적). 속도 때문에 상한을 두고
+        거래가 많은 순으로 자르는데, 빽빽한 동네에서는 **표시해 둔 단지가 그대로 잘려 나갔다.**
+        서버가 이 목록을 먼저 고른다 — 상한이 표시 개수보다 커서 반드시 들어온다.
+      */
+      keys: probeOnly ? undefined : markedKeys || undefined,
     })
       .then((geojson) => {
         if (!alive) return;
@@ -807,8 +843,9 @@ function EstateMap({
         retryTimerRef.current = null;
       }
     };
+    // 내 단지 목록이 바뀌면 다시 받는다 — 방금 담은 단지가 바로 핀으로 올라와야 한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry]);
+  }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry, markedKeys]);
 
   // 고른 단지가 바뀌면 핀 강조를 다시 그린다
   useEffect(() => {
@@ -836,10 +873,11 @@ function EstateMap({
     if (!onPinCount) return;
     const features = pinSourceRef.current.getFeatures();
     const shown = features.filter((f) =>
-      pinMatchesFilter(f.getProperties(), pinFilter, thisYearRef.current)
+      pinMatchesFilter(f.getProperties(), pinFilter, thisYearRef.current, marksRef.current)
     ).length;
     onPinCount({ total: features.length, shown });
-  }, [pinFilter, onPinCount, pinLoadedAt]);
+    // `memberMarks` 가 늦게 와도 숫자가 맞게 — 내 기록 조건은 그 값을 본다
+  }, [pinFilter, onPinCount, pinLoadedAt, memberMarks]);
 
   /**
    * 고른 단지의 테두리를 받아 그린다.
@@ -1135,7 +1173,16 @@ function EstateMap({
             {notePeek.favorite && <span style={notePeekStarStyle}>★</span>}
             {notePeek.aptNm}
           </span>
-          <span style={notePeekBodyStyle}>{notePeek.note}</span>
+          {notePeek.review && (
+            <span style={notePeekReviewStyle}>
+              {notePeek.review.score_avg != null && (
+                <b style={notePeekScoreStyle}>★ {Number(notePeek.review.score_avg).toFixed(1)}</b>
+              )}
+              {notePeek.review.visit_date ? ` ${notePeek.review.visit_date} 방문` : " 임장 기록"}
+              {notePeek.review.remark ? ` · ${notePeek.review.remark}` : ""}
+            </span>
+          )}
+          {notePeek.note && <span style={notePeekBodyStyle}>{notePeek.note}</span>}
         </div>
       )}
 
@@ -1395,6 +1442,8 @@ function pinLabel(feature) {
 let measureCtx = null;
 const MARKER_FONT_FAMILY = "system-ui, -apple-system, 'Malgun Gothic', sans-serif";
 const MARKER_MAIN_SIZE = 13;
+// 가 본 단지의 ★점수 — 금액보다 한 단 작게(주인공은 금액이다)
+const MARKER_REVIEW_SIZE = 11;
 const MARKER_TOP_SIZE = 10.5;
 
 function measureLabel(text, size, weight) {
@@ -1554,7 +1603,12 @@ function peekFor(map, feature, marks) {
   const aptSeq = feature.get("apt_seq");
   if (!aptSeq) return null;
   const note = marks.notes[aptSeq];
-  if (!note) return null;
+  /*
+    **메모가 없어도 임장 기록이 있으면 띄운다**(2026-12-02). 말풍선의 ★점수는 "가 봤다" 만
+    알려 주므로, 무엇을 보고 그렇게 매겼는지는 쪽지에서 읽는다.
+  */
+  const review = (marks.reviews && marks.reviews[aptSeq]) || null;
+  if (!note && !review) return null;
   const geometry = feature.getGeometry();
   const size = map.getSize();
   if (!geometry || !size) return null;
@@ -1570,6 +1624,7 @@ function peekFor(map, feature, marks) {
     aptNm: feature.get("apt_nm") || aptSeq,
     favorite: Boolean(marks.favorites[aptSeq]),
     note,
+    review,
     left,
     // 위에 둘 때는 쪽지 **아래 끝**을 말풍선 꼭대기에 맞춘다(아래에서 위로 자란다).
     // 높이를 모르므로 CSS 에서 translateY(-100%) 로 뒤집는다 — 글자 수가 달라도 안전하다.
@@ -1636,8 +1691,16 @@ function markerIcon(label, selected, mark) {
     아무 뜻도 못 가진다. 점은 색 체계와 겹치지 않으면서 "알림이 왔다" 로만 읽힌다.
   */
   const markHit = Boolean(mark && mark.hit);
+  /*
+    **가 본 단지**(2026-12-02). 색을 또 늘리지 않고 **글자 뒤에 ★점수**를 붙인다 —
+    말풍선 색은 이미 네 가지 뜻을 지고 있다(선택·관심·메모·전월세). 점수는 숫자라 색으로
+    바꿀 수도 없고, "내가 매긴 것" 이라는 뜻이 ★ 하나로 바로 읽힌다.
+    사진만 올려 점수가 없으면 별만 띄운다.
+  */
+  const reviewScore = mark && mark.review !== null && mark.review !== undefined ? mark.review : null;
+  const reviewText = reviewScore === null ? "" : reviewScore > 0 ? `★${reviewScore.toFixed(1)}` : "★";
   // **내 표시도 캐시 키에 넣어야 한다** — 넣지 않으면 담은 뒤에도 옛 말풍선이 그대로 쓰인다
-  const key = `${selected ? "S" : rent ? "R" : "N"}${markFav ? "F" : ""}${markNote ? "M" : ""}${markHit ? "H" : ""}|${label.top}|${label.main}`;
+  const key = `${selected ? "S" : rent ? "R" : "N"}${markFav ? "F" : ""}${markNote ? "M" : ""}${markHit ? "H" : ""}${reviewText}|${label.top}|${label.main}`;
   const cached = markerCache.get(key);
   if (cached) return cached;
 
@@ -1654,7 +1717,8 @@ function markerIcon(label, selected, mark) {
   // 메모만 있는 단지에는 글자 뒤에 메모지를 하나 더 붙인다(관심은 아래처럼 **말풍선 전체**로
   // 보이므로 따로 붙이지 않는다 — 붙이면 같은 말을 두 번 하는 셈이고 말풍선만 넓어진다)
   const tailMark = markNote && markFav;
-  const width = textX + textWidth + (tailMark ? 17 : 0) + 11;
+  const reviewWidth = reviewText ? Math.ceil(measureLabel(reviewText, MARKER_REVIEW_SIZE, 700)) + 6 : 0;
+  const width = textX + textWidth + (tailMark ? 17 : 0) + reviewWidth + 11;
   const height = bodyHeight + tailHeight;
   // **말풍선도 화면과 같은 딥 네이비다**(2026-11-24 사용자 요청). 종전에는 흰 말풍선이어서
   // 화면 톤을 어둡게 바꾼 뒤 지도만 하얗게 떠 보였다. 밝은 배경 지도 위에서는 어두운 말풍선이
@@ -1730,6 +1794,12 @@ function markerIcon(label, selected, mark) {
     `<text x="${textX}" y="${mainBaseline}" font-family="${MARKER_FONT_FAMILY}" font-size="${MARKER_MAIN_SIZE}"` +
     ` font-weight="700" fill="${textColor}">${escapeXml(label.main)}</text>` +
     (tailMark ? noteGlyph(textX + textWidth + 10, cy, "#93c5fd", body) : "") +
+    // 가 본 단지 — 글자 뒤에 ★점수. 노란색이라 어두운 말풍선 위에서 바로 읽힌다
+    (reviewText
+      ? `<text x="${textX + textWidth + (tailMark ? 17 : 0) + 5}" y="${mainBaseline}"` +
+        ` font-family="${MARKER_FONT_FAMILY}" font-size="${MARKER_REVIEW_SIZE}" font-weight="700"` +
+        ` fill="#fbbf24">${escapeXml(reviewText)}</text>`
+      : "") +
     // 알림 점 — 말풍선 **밖으로 살짝 걸치게** 둔다(안에 두면 글자와 겹쳐 읽힌다).
     // 흰 테두리를 둘러 어떤 색 말풍선 위에서도 떨어져 보인다.
     (markHit
@@ -1742,6 +1812,17 @@ function markerIcon(label, selected, mark) {
     anchor: [0.5, 1], // 꼬리 끝이 단지 좌표를 가리킨다
     anchorXUnits: "fraction",
     anchorYUnits: "fraction",
+    /*
+      **내 단지는 겹쳐도 지우지 않는다**(2026-12-02 사용자 지적: "새로고침하면 은마·삼성동
+      힐스테이트·반포자이만 나온다"). 핀 레이어는 `declutter` 로 겹치는 말풍선을 지우는데,
+      빽빽한 동네에서는 **표시해 둔 단지가 그 규칙에 걸려 사라졌다** — 서버는 여섯 개를
+      모두 내려주는데 화면에 셋만 남았다(실측).
+
+      `declutterMode: "none"` 이면 그 말풍선은 지우기 대상에서 빠진다. 내가 적어 둔 것은
+      몇 개뿐이라 조금 겹치더라도 **보이는 쪽이 맞다** — 안 보이면 적어 둔 뜻이 없다.
+      (주변시설 아이콘에 쓴 것과 같은 방법이다.)
+    */
+    declutterMode: selected || markFav || markNote || markHit || reviewText ? "none" : undefined,
   });
   markerCache.set(key, icon);
   return icon;
@@ -1815,7 +1896,7 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks) {
   const isSelected = feature.get("apt_seq") === selectedAptSeq;
   // 고른 단지는 조건과 무관하게 남긴다 — 보고 있던 단지가 조건을 켜는 순간 사라지면
   // 왼쪽 상세 패널만 남아 "어디 것인지" 알 수 없다.
-  if (!isSelected && !pinMatchesFilter(feature.getProperties(), filter, thisYear)) return null;
+  if (!isSelected && !pinMatchesFilter(feature.getProperties(), filter, thisYear, marks)) return null;
   const aptSeq = feature.get("apt_seq");
   const mark = marks
     ? {
@@ -1825,6 +1906,15 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks) {
         hit: Number(
           marks.targets && marks.targets[aptSeq] ? marks.targets[aptSeq].target_hit_count : 0
         ) > 0,
+        /*
+          **가 본 단지**(2026-12-02 사용자 요청). 종전에는 그 단지를 직접 열어야만 내 점수가
+          보였다 — 열 단지를 고르려고 기록을 남기는 것인데 순서가 거꾸로였다.
+          평균이 없으면(사진만 올린 경우) 0 으로 두고 별만 띄운다.
+        */
+        review:
+          marks.reviews && marks.reviews[aptSeq]
+            ? Number(marks.reviews[aptSeq].score_avg) || 0
+            : null,
       }
     : null;
   return new Style({
@@ -1832,7 +1922,14 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks) {
     // 고른 단지는 다른 말풍선에 밀려 사라지지 않게 위로 올린다.
     // **내 단지(관심·메모)도 한 단 올린다**(2026-11-25) — 빽빽한 동네에서 다른 말풍선에
     // 덮여 버리면 아무리 눈에 띄게 그려도 보이지 않는다.
-    zIndex: isSelected ? 20 : mark && mark.hit ? 15 : mark && (mark.fav || mark.note) ? 10 : 1,
+    zIndex:
+      isSelected
+        ? 20
+        : mark && mark.hit
+          ? 15
+          : mark && (mark.fav || mark.note || mark.review !== null && mark.review !== undefined)
+            ? 10
+            : 1,
   });
 }
 
@@ -2318,6 +2415,14 @@ const notePeekHeadStyle = {
 };
 
 const notePeekStarStyle = { color: colors.warn, fontSize: "0.8rem" };
+const notePeekReviewStyle = {
+  display: "block",
+  fontSize: "0.72rem",
+  lineHeight: 1.45,
+  color: colors.textFaint,
+  marginBottom: "0.15rem",
+};
+const notePeekScoreStyle = { color: colors.warn };
 
 /*
   메모 본문. **줄바꿈을 살리고 길면 줄인다** — 1,000자까지 적을 수 있어 그대로 두면 쪽지가

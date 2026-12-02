@@ -14,6 +14,7 @@ import {
   fetchMapFacilities,
   fetchMemberStatus,
   fetchNotes,
+  fetchReviews,
   isLoggedIn,
   fetchStatus,
   fetchTradeMonthly,
@@ -351,8 +352,17 @@ function App() {
       정했으면 서버에서 행이 0개라 무거운 집계가 아예 돌지 않는다 — 그래서 표시용으로
       화면을 열 때마다 불러도 된다. 컬럼이 없는 DB 에서는 빈 목록이 온다.
     */
-    Promise.all([fetchFavoriteKeys(), fetchNotes(), targetReady ? fetchFavoriteTargets() : null])
-      .then(([keys, notes, targets]) => {
+    /*
+      임장 기록도 함께 받는다(2026-12-02 사용자 요청: "지도에 가 본 단지가 보였으면").
+      목록 한 번이면 되고(한 사람의 기록은 많아야 수백 개), 표가 없으면 아예 묻지 않는다.
+    */
+    Promise.all([
+      fetchFavoriteKeys(),
+      fetchNotes(),
+      targetReady ? fetchFavoriteTargets() : null,
+      reviewReady ? fetchReviews().catch(() => null) : null,
+    ])
+      .then(([keys, notes, targets, reviews]) => {
         if (!alive) return;
         const favorites = {};
         ((keys && keys.items) || []).forEach((key) => {
@@ -380,7 +390,17 @@ function App() {
         ((targets && targets.items) || []).forEach((row) => {
           if (row && row.apt_seq) targetMap[row.apt_seq] = row;
         });
-        setMemberMarks({ favorites, notes: noteMap, noteMeta, targets: targetMap });
+        const reviewMap = {};
+        (((reviews && reviews.items) || [])).forEach((row) => {
+          if (row && row.apt_seq) reviewMap[row.apt_seq] = row;
+        });
+        setMemberMarks({
+          favorites,
+          notes: noteMap,
+          noteMeta,
+          targets: targetMap,
+          reviews: reviewMap,
+        });
       })
       .catch(() => {
         // 표시가 안 붙을 뿐이다 — 지도는 그대로 돌아야 한다
@@ -388,7 +408,7 @@ function App() {
     return () => {
       alive = false;
     };
-  }, [memberReady, targetReady, memberReload]);
+  }, [memberReady, targetReady, reviewReady, memberReload]);
 
   // 고른 종류의 데이터 범위와 지역 목록. 종류를 바꾸면 다시 읽는다.
   useEffect(() => {
@@ -764,6 +784,9 @@ function App() {
                     onChange={setPinFilter}
                     shown={pinCount.shown}
                     total={pinCount.total}
+                    /* 내 기록으로 거르는 줄은 **표시를 받을 수 있을 때만** 그린다 —
+                       로그인하지 않았으면 늘 0건이 되어 "지도가 비었다" 로 읽힌다 */
+                    mineReady={Boolean(memberMarks)}
                   />
                   {/* 주변시설 레이어 — 조건 바로 아래(2026-11-27 사용자 요청) */}
                   <FacilityLayers
