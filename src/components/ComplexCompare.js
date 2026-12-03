@@ -315,7 +315,12 @@ const backdropStyle = {
   position: "fixed",
   inset: 0,
   // 지도 위 모든 것(패널 5 · 검색 6 · 핀 설명)보다 위에 떠야 한다
-  zIndex: 60,
+  /*
+    **헤더(1000)보다 위에 둔다**(2026-12-02). 폰에서는 창이 커져 화면 위쪽까지 올라오는데
+    60 으로 두면 머리말과 닫기 단추가 헤더에 가려 **창을 닫을 수가 없다**(실제 발생).
+    임장 창(1050)과 같은 층이다.
+  */
+  zIndex: 1050,
   background: "rgba(4, 9, 20, 0.62)",
   display: "flex",
   alignItems: "center",

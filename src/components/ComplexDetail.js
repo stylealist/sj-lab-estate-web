@@ -665,7 +665,7 @@ const chipStyle = {
   lineHeight: 1.3,
 };
 
-const chipActiveStyle = { ...chipStyle, background: colors.accentSoft, borderColor: "#2563eb", color: colors.accent, fontWeight: 600 };
+const chipActiveStyle = { ...chipStyle, background: colors.accentSoft, border: "1px solid #2563eb", color: colors.accent, fontWeight: 600 };
 
 const modeRowStyle = {
   display: "flex",
@@ -685,7 +685,7 @@ const modeStyle = {
   cursor: "pointer",
 };
 
-const modeActiveStyle = { ...modeStyle, background: colors.accentSolid, borderColor: colors.accentSolid, color: "#ffffff", fontWeight: 600 };
+const modeActiveStyle = { ...modeStyle, background: colors.accentSolid, border: `1px solid ${colors.accentSolid}`, color: "#ffffff", fontWeight: 600 };
 
 const periodStyle = {
   border: `1px solid ${colors.line}`,

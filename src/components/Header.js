@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import Dropdown from "./Dropdown";
+import useIsPhone from "../useIsPhone";
 
 /**
  * 헤더 — 지도 사이트(sj-lab-mapservice)의 `css/components/header.css` 와 같은 톤으로 맞췄다.
@@ -26,7 +27,15 @@ function Header({
   username,
   onLogout,
   hubUrl,
+  // 접고 펴는 동안임을 바깥에 알린다 — 그동안 지도 칸의 크기를 묶어 둔다(아래 설명)
+  onCollapseAnimating,
 }) {
+  /*
+    **헤더가 폰에서 가로로 넘쳐 문서 폭을 794px 로 밀어냈다**(2026-12-02 실측: 화면은 390px
+    인데 `scrollWidth` 가 794). 그래서 지도·패널만이 아니라 **화면 전체가 축소돼** 보였다.
+    좁으면 글자를 줄이고 줄바꿈을 허용해 넘치지 않게 한다.
+  */
+  const isPhone = useIsPhone();
   const typeOptions = useMemo(
     () =>
       (propertyTypes || []).map((type) => ({
@@ -38,6 +47,108 @@ function Header({
   );
 
   const [collapsed, setCollapsed] = useState(false);
+  // 단추 화살표는 **누르자마자** 돌아간다(실제 접힘은 지도가 자리를 잡은 뒤 시작한다).
+  // 둘을 같이 묶으면 누르고도 한동안 아무 반응이 없어 "안 눌렸나" 가 된다.
+  const [willCollapse, setWillCollapse] = useState(false);
+
+  /*
+    **접고 펴는 것을 왼쪽 패널처럼 매끄럽게**(2026-12-02 사용자 지적: "덜그럭 띡띡 끊긴다").
+
+    종전에는 두 가지가 동시에 튀었다.
+    ① `maxHeight` 를 **200px 로 고정**해 두었는데 실제 높이는 69px(큰 화면)·115px(폰)이라,
+       애니메이션 시간의 **앞 2/3 는 아무 변화가 없다가** 남은 구간에서 갑자기 줄었다.
+    ② 헤더 자체의 `minHeight`(60px → 10px)에는 **전환이 없어** 그 순간 한 번 더 튀었다.
+
+    그래서 **실제 높이를 재서** 그 값으로 줄이고, `minHeight` 도 같은 곡선·같은 시간으로
+    함께 움직인다. 안쪽 칸(`contentInnerRef`)은 **접혀도 제 높이를 그대로 지니므로**
+    언제 재도 같은 값이 나온다 — 바깥 칸만 깎기 때문이다.
+  */
+  const contentInnerRef = useRef(null);
+  const [contentHeight, setContentHeight] = useState(null);
+  // 움직이는 동안만 넘치는 것을 자른다 — 멈춰 있을 때 자르면 매물 선택 목록이 잘린다
+  const [animating, setAnimating] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = contentInnerRef.current;
+    if (!el) {
+      return undefined;
+    }
+    const measure = () => setContentHeight(el.getBoundingClientRect().height);
+    measure();
+    if (typeof ResizeObserver !== "function") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // 전환이 끝나면 자르기를 푼다(목록이 헤더 밖으로 떠야 한다). 전환 이벤트가 오지
+  // 않는 경우(움직임 줄이기 설정 등)를 대비해 시간으로도 한 번 푼다.
+  useEffect(() => {
+    if (!animating) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setAnimating(false), 520);
+    return () => window.clearTimeout(timer);
+  }, [animating, collapsed]);
+
+  /*
+    **움직이는 동안 지도 칸의 크기를 묶어 둔다**(2026-12-02).
+
+    헤더 높이가 바뀌면 그 아래 지도 칸도 같이 바뀌고, OpenLayers 가 **매 프레임 지도를
+    다시 그린다**. 그래서 접기가 28fps(최악 89ms)로 떨어져 "덜그럭" 거렸다 — 지도가 없는
+    소개 화면에서는 같은 코드가 53fps 였다(실측).
+
+    묶어 두면 지도는 시작과 끝에 **한 번씩만** 크기를 맞춘다 — 실측 13프레임 → 31프레임
+    (16ms 간격, 왼쪽 패널과 같은 수준).
+  */
+  useEffect(() => {
+    if (!onCollapseAnimating) {
+      return undefined;
+    }
+    onCollapseAnimating(animating);
+    return undefined;
+  }, [animating, onCollapseAnimating]);
+
+  const toggleCollapsed = () => {
+    /*
+      **지도 칸이 먼저 자리를 잡은 뒤에 움직이기 시작한다**(2026-12-02).
+
+      움직임을 알리면 지도 칸이 한 번 커지고 OpenLayers 가 지도를 다시 그린다(실측 최악
+      88ms). 이것이 애니메이션 **첫 프레임과 겹치면** 시작하자마자 1/4 쯤을 건너뛴 것처럼
+      보인다. 그래서 알린 다음 두 프레임을 기다렸다가 접기 시작한다 — 그 사이에는 아직
+      아무것도 움직이지 않으므로 끊김으로 보이지 않는다.
+    */
+    const next = !collapsed;
+    setWillCollapse(next);
+    setAnimating(true);
+    if (typeof window.requestAnimationFrame !== "function") {
+      setCollapsed(next);
+      return;
+    }
+    /*
+      고정 프레임 수로는 모자란다 — 지도 다시 그리기가 88ms 걸리고 그 뒤에도 몇 프레임
+      더 바쁘다. **정상 프레임이 연달아 두 번** 와야 시작한다(지도가 없는 화면에서는
+      바로 시작한다). 끝내 바빠도 20프레임(약 330ms) 뒤에는 시작해 멈춘 것처럼 보이지 않게 한다.
+    */
+    let last = window.performance.now();
+    let tries = 0;
+    let calm = 0;
+    const step = () => {
+      const now = window.performance.now();
+      const gap = now - last;
+      last = now;
+      tries += 1;
+      calm = tries > 1 && gap < 24 ? calm + 1 : 0;
+      if (calm >= 2 || tries > 20) {
+        setCollapsed(next);
+        return;
+      }
+      window.requestAnimationFrame(step);
+    };
+    window.requestAnimationFrame(step);
+  };
   const [isHubHovered, setIsHubHovered] = useState(false);
   const [isLogoutHovered, setIsLogoutHovered] = useState(false);
   const [isLogoHovered, setIsLogoHovered] = useState(false);
@@ -92,7 +203,22 @@ function Header({
 
   return (
     <header style={collapsed ? { ...headerStyle, ...headerCollapsedStyle } : headerStyle}>
-      <div style={collapsed ? { ...contentStyle, ...contentCollapsedStyle } : contentStyle}>
+      {/*
+        바깥 칸은 **높이만** 맡는다(깎고 늘리기). 안쪽 칸이 여백·줄 세우기를 맡으므로
+        접혀도 안쪽 높이는 변하지 않고, 그래서 잴 값이 흔들리지 않는다.
+      */}
+      <div
+        style={collapseShellStyle(collapsed, contentHeight, animating)}
+        onTransitionEnd={(event) => {
+          if (event.target === event.currentTarget && event.propertyName === "max-height") {
+            setAnimating(false);
+          }
+        }}
+      >
+      <div
+        ref={contentInnerRef}
+        style={isPhone ? { ...contentStyle, ...contentPhoneStyle } : contentStyle}
+      >
         {/* 로고: 배지 + 서비스명 + 영문 캡션 (지도의 .logo / .logo-mark / .logo-text) */}
         {/*
           **로고를 누르면 실거래 화면으로 처음부터 다시 연다**(2026-11-25 사용자 요청).
@@ -124,13 +250,23 @@ function Header({
               </svg>
             </span>
             <span style={logoTextStyle}>
-              <span style={logoTitleStyle}>SJ 부동산 실거래</span>
-              <span style={logoSubStyle}>Real Estate Transactions</span>
+              <span style={isPhone ? { ...logoTitleStyle, fontSize: "0.98rem" } : logoTitleStyle}>
+                SJ 부동산 실거래
+              </span>
+              {/* 영문 캡션은 폰에서 뺀다 — 뜻을 더하지 않으면서 자리를 먹는다 */}
+              {!isPhone && <span style={logoSubStyle}>Real Estate Transactions</span>}
             </span>
           </button>
         </h1>
 
-        <div style={headerRightStyle}>
+        <div style={isPhone ? { ...headerRightStyle, ...headerRightPhoneStyle } : headerRightStyle}>
+          {/*
+            **폰에서는 안쪽에 줄어들지 않는 줄을 하나 더 둔다**(2026-12-02). 바깥을 가로
+            스크롤로 두어도 안의 것들이 **스스로 줄어들어** 글자가 서로 겹쳐 보였다
+            ("매물 아파트" 위에 "실거래" 가 겹쳐 찍혔다). 안쪽 줄이 제 폭을 지키면
+            넘치는 만큼은 밀어서 본다.
+          */}
+          <div style={isPhone ? headerRightInnerPhoneStyle : headerRightInnerStyle}>
           <a
             href={hubUrl}
             title="sj-lab 허브로 이동"
@@ -212,14 +348,16 @@ function Header({
               로그아웃
             </button>
           </div>
+          </div>
         </div>
+      </div>
       </div>
 
       {/* 접기 버튼 — 지도의 .header-toggle-btn 과 같은 위치(아래 가운데)·모양(둥근 버튼) */}
       <button
         type="button"
         style={toggleButtonStyle}
-        onClick={() => setCollapsed((prev) => !prev)}
+        onClick={toggleCollapsed}
         aria-expanded={!collapsed}
         title={collapsed ? "헤더 펼치기" : "헤더 접기"}
       >
@@ -230,7 +368,7 @@ function Header({
           fill="none"
           style={{
             color: "#ffffff",
-            transform: collapsed ? "rotate(180deg)" : "none",
+            transform: willCollapse ? "rotate(180deg)" : "none",
             transition: "transform 0.3s ease",
           }}
         >
@@ -253,9 +391,16 @@ const headerStyle = {
   top: 0,
   zIndex: 1000,
   minHeight: "60px",
+  // **접힘 곡선·시간을 안쪽과 똑같이 맞춘다.** 종전에는 전환이 없어 60px → 10px 로
+  // 한 번에 튀었고, 안쪽 내용이 줄어드는 것과 따로 놀아 "띡" 하고 끊겨 보였다.
+  transition: "min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
   boxSizing: "border-box",
   display: "flex",
-  alignItems: "center",
+  // 접히는 동안 안쪽 내용이 세로 가운데로 다시 맞춰지며 **위로 떠오르듯 미끄러지지**
+  // 않게 위에 붙인다(가운데 정렬이면 높이가 줄 때 내용이 함께 움직여 어지럽다).
+  alignItems: "stretch",
+  flexDirection: "column",
+  justifyContent: "center",
   // 매물 선택의 펼친 목록이 헤더 아래로 넘어가 떠야 한다(잘리면 보이지 않는다)
   overflow: "visible",
   transition: "min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
@@ -271,24 +416,26 @@ const contentStyle = {
   alignItems: "center",
   gap: "1rem",
   width: "100%",
-  // **펼친 상태에서는 넘치게 둔다**(2026-10-28). 접기 애니메이션 때문에 `overflow: hidden` 을
-  // 늘 걸어 두었더니 매물 선택의 목록이 이 박스에서 잘려 보이지 않았고, 브라우저가 목록을
-  // 보이게 하려고 박스를 스크롤해 **헤더 내용이 위로 밀렸다**(사용자 지적).
-  // 접을 때만 숨긴다 — 그때는 안이 비어 잘릴 것도 없다.
-  overflow: "visible",
-  opacity: 1,
-  maxHeight: "200px",
-  transition: "opacity 0.25s ease, max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), padding 0.3s ease",
+  boxSizing: "border-box",
 };
 
-const contentCollapsedStyle = {
-  opacity: 0,
-  maxHeight: 0,
-  paddingTop: 0,
-  paddingBottom: 0,
-  pointerEvents: "none",
-  overflow: "hidden",
-};
+/*
+  **접고 펴는 것은 이 바깥 칸이 맡는다**(2026-12-02).
+
+  - 높이는 **실제로 잰 값**으로 깎는다(`200px` 같은 어림값이면 앞 구간이 헛돈다).
+  - 아직 재기 전(`height == null`)에는 전환 없이 그냥 보여 준다 — 첫 그림에서 깜박이지 않는다.
+  - **멈춰 있을 때는 자르지 않는다**(2026-10-28 규칙). `overflow: hidden` 을 늘 걸어 두면
+    매물 선택의 펼친 목록이 잘려 보이지 않고, 브라우저가 목록을 보이게 하려고 박스를
+    스크롤해 헤더 내용이 위로 밀린다. 움직이는 동안에만 자른다.
+*/
+const collapseShellStyle = (collapsed, height, animating) => ({
+  width: "100%",
+  overflow: collapsed || animating ? "hidden" : "visible",
+  maxHeight: collapsed ? "0px" : height == null ? "none" : height + "px",
+  opacity: collapsed ? 0 : 1,
+  pointerEvents: collapsed ? "none" : "auto",
+  transition: "max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease",
+});
 
 const logoHeadingStyle = { flexShrink: 0, margin: 0, display: "flex" };
 
@@ -312,7 +459,7 @@ const logoStyle = {
 
 const logoHoverStyle = {
   background: "rgba(148, 178, 232, 0.12)",
-  borderColor: "rgba(148, 178, 232, 0.24)",
+  border: "1px solid rgba(148, 178, 232, 0.24)",
 };
 
 const logoMarkStyle = {
@@ -341,6 +488,61 @@ const logoSubStyle = {
 };
 
 const headerRightStyle = { display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap", justifyContent: "flex-end" };
+
+/* 폰: 좌우 여백을 줄이고 줄바꿈을 허용한다(넘치면 문서 전체가 넓어진다) */
+const contentPhoneStyle = {
+  padding: "0.6rem 0.75rem",
+  gap: "0.5rem",
+  flexWrap: "wrap",
+};
+
+/*
+  폰: **한 줄에 두고 가로로 밀어 본다**(2026-12-02). 줄바꿈을 허용했더니 헤더가 네 줄이 되어
+  화면의 1/4 을 먹었다 — 지도를 보러 온 화면에서 머리가 그만큼 차지하면 안 된다.
+  한 줄로 두고 넘치는 만큼 밀어 보게 하면 머리는 두 줄(로고 + 메뉴)로 끝난다.
+*/
+const headerRightPhoneStyle = {
+  gap: "0.4rem",
+  width: "100%",
+  justifyContent: "flex-start",
+  flexWrap: "nowrap",
+  overflowX: "auto",
+  /*
+    **스크롤 막대를 숨긴다**(2026-12-03). 처음에는 단추에서 띄웠지만(2026-12-02), 머리말이
+    얕아서 막대를 어디에 두든 아래 선과 가까워 겹쳐 보인다 — 지도·API 센터에서 같은 지적을
+    받고 세 곳 모두 **지우는 쪽**으로 맞췄다.
+
+    대신 오른쪽 끝을 **흐리게** 해 "옆으로 더 있다" 를 알린다. 손가락으로 미는 것은 막대가
+    없어도 된다.
+  */
+  scrollbarWidth: "none",
+  msOverflowStyle: "none",
+  WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 28px), transparent 100%)",
+  maskImage: "linear-gradient(to right, #000 calc(100% - 28px), transparent 100%)",
+  // 묶음이 줄어들 수 있어야 한다 — 안 그러면 안쪽 글자가 밀어내 다시 넘친다
+  minWidth: 0,
+};
+
+/*
+  안쪽 줄은 **늘 flex 여야 한다.** 스타일을 주지 않으면 그냥 블록이 되어 큰 화면에서
+  메뉴가 세로로 네 줄 쌓인다(2026-12-02 실제 발생) — 줄 세우기는 이제 이 안쪽이 맡는다.
+*/
+const headerRightInnerStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "1rem",
+  flexWrap: "wrap",
+  justifyContent: "flex-end",
+};
+
+/* 폰: 안쪽 줄은 제 폭을 지킨다(바깥이 밀어서 보여 준다) */
+const headerRightInnerPhoneStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.4rem",
+  flexShrink: 0,
+  width: "max-content",
+};
 
 const navStyle = {
   flexShrink: 0,

@@ -265,7 +265,7 @@ const controlLightStyle = {
 };
 
 const controlLightActiveStyle = {
-  borderColor: "#2563eb",
+  border: "1px solid #2563eb",
   boxShadow: "0 0 0 3px rgba(37, 99, 235, 0.12)",
 };
 
@@ -281,7 +281,7 @@ const controlDarkStyle = {
 };
 
 const controlDarkActiveStyle = {
-  borderColor: "rgba(148, 178, 232, 0.6)",
+  border: "1px solid rgba(148, 178, 232, 0.6)",
   background: "rgba(148, 178, 232, 0.24)",
 };
 

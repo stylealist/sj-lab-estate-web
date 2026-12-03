@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Map from "ol/Map";
 import View from "ol/View";
 import TileLayer from "ol/layer/Tile";
@@ -25,6 +25,7 @@ import { pinMatchesFilter } from "./PinFilter";
 import { FACILITY_KINDS } from "./FacilityLayers";
 import FacilityStream from "./FacilityStream";
 import { colors, pill } from "../theme";
+import useIsPhone from "../useIsPhone";
 
 /**
  * 부동산 지도 — 호갱노노식 화면의 본체.
@@ -146,9 +147,21 @@ function EstateMap({
   filterSlot,
   facilityKinds,
   onFacilityCounts,
+  // 헤더가 접히고 펴지는 동안이면 true — 그동안 그림판 크기를 묶어 둔다(아래 설명)
+  frozen,
+  // 지도 위 오른쪽 도구 묶음을 이만큼 아래에서 시작한다(폰에서 검색창 줄을 피한다)
+  overlayTop,
 }) {
+  /*
+    **폰에서는 오른쪽 도구 묶음을 검색창 아래로 내린다**(2026-12-03 사용자 지적:
+    "단지명 검색과 배경지도 영역이 겹쳐서 나온다"). 둘 다 지도 위 같은 높이에 있어
+    x 207~308 구간이 겹쳤다(실측).
+  */
+  const isPhone = useIsPhone();
   const containerRef = useRef(null);
   const mapRef = useRef(null);
+  // 그림판 높이가 바뀔 때 지도가 튀지 않게 하려고 **직전 높이**를 들고 있는다(아래 설명)
+  const canvasHeightRef = useRef(null);
   // 단계별 경계를 각자 담아 둔다 — 보이지 않는 단계도 "지금 어디인가"를 판단하는 데 쓴다
   const sidoSourceRef = useRef(new VectorSource());
   const sggSourceRef = useRef(new VectorSource());
@@ -1045,9 +1058,64 @@ function EstateMap({
     };
   }, [levelText]);
 
+  /*
+    **그림판 높이가 바뀌어도 보이던 자리가 그대로이게 한다**(2026-12-02 사용자 지적:
+    "헤더를 접고 편 뒤 지도가 이동되는 게 부자연스럽다").
+
+    OpenLayers 는 그림판 크기가 바뀌면 **보던 지점을 그림판 한가운데에 다시 맞춘다.**
+    그래서 높이만 바뀌어도 지도가 위아래로 툭 튄다 — 높이가 h0 에서 h1 로 바뀌면 내용이
+    위를 기준으로 **(h1 - h0) / 2 만큼 아래로** 밀린다. 그만큼 중심을 되돌리면 튀지 않고,
+    지도는 헤더와 **같은 만큼만** 함께 움직인다.
+
+    높이를 잴 때는 `clientHeight` 를 쓴다 — 바깥이 잘라 낸 뒤의 크기가 아니라 그림판
+    자신의 크기여야 OpenLayers 가 쓰는 값과 같다.
+  */
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) {
+      return;
+    }
+    const nextHeight = el.clientHeight;
+    const prevHeight = canvasHeightRef.current;
+    /*
+      **높이는 지도가 아직 없어도 적어 둔다.** 처음 그릴 때는 지도가 다른 곳에서 만들어져
+      여기서는 `mapRef` 가 비어 있는데, 그때 적지 않고 넘어가면 **첫 접기의 보정이 통째로
+      빠진다**(2026-12-02 실측: 지도가 34.5px 내려앉았다).
+    */
+    canvasHeightRef.current = nextHeight;
+    const map = mapRef.current;
+    if (!map || prevHeight == null || !nextHeight || Math.abs(nextHeight - prevHeight) < 1) {
+      return;
+    }
+    map.updateSize();
+    const view = map.getView();
+    const center = view.getCenter();
+    const resolution = view.getResolution();
+    if (!center || !resolution) {
+      return;
+    }
+    view.setCenter([center[0], center[1] - ((nextHeight - prevHeight) / 2) * resolution]);
+  }, [frozen]);
+
+  /*
+    창 크기를 바꾸면 OpenLayers 가 알아서 다시 맞추므로, **적어 둔 높이도 따라 갱신**한다.
+    묶여 있는 동안(`frozen`)은 건드리지 않는다 — 그때의 높이는 위에서 정한 값이다.
+  */
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || frozen || typeof ResizeObserver !== "function") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      canvasHeightRef.current = el.clientHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [frozen]);
+
   return (
     <div style={wrapStyle}>
-      <div ref={containerRef} style={mapStyle} />
+      <div ref={containerRef} style={frozen ? frozenMapStyle : mapStyle} />
 
       {/*
         지금 보고 있는 단계 — **바뀔 때만 위 가운데에서 잠깐** 알린다(2026-11-25 사용자 요청).
@@ -1074,7 +1142,7 @@ function EstateMap({
 
         조건 자체는 App 이 들고 있다(거르기는 화면에서 한다) — 여기서는 **자리만 내준다.**
       */}
-      <div style={rightStackStyle}>
+      <div style={isPhone ? rightStackPhoneStyle(overlayTop) : rightStackStyle}>
       <div style={baseSwitchStyle} role="group" aria-label="배경지도 고르기">
         {BASE_MAPS.map((item) => {
           const on = baseMap === item.id;
@@ -2106,6 +2174,24 @@ const wrapStyle = {
 
 const mapStyle = { width: "100%", height: "100%" };
 
+/*
+  **헤더가 접히고 펴지는 동안의 그림판**(2026-12-02).
+
+  헤더 높이가 바뀌면 지도 칸도 함께 바뀌고 OpenLayers 가 매 프레임 지도를 다시 그려
+  접기가 28fps 까지 떨어졌다. 그동안만 그림판을 **화면 높이로 못 박아** 크기가 바뀌지
+  않게 한다 — 넘치는 부분은 바깥(`wrapStyle` 의 `overflow: hidden`)이 자른다.
+
+  **위를 기준으로 붙여 둔다**(`top: 0`). 그러면 헤더가 올라갈 때 지도도 **같은 만큼 함께**
+  올라가 한 덩어리로 움직인다.
+*/
+const frozenMapStyle = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  right: 0,
+  height: "100vh",
+};
+
 const badgeBaseStyle = { ...pill, position: "absolute" };
 
 /*
@@ -2162,6 +2248,22 @@ const rightStackStyle = {
   zIndex: 4,
 };
 
+/*
+  **폰: 검색창 줄 바로 아래에서 시작한다**(2026-12-03). 검색창과 배경지도가 같은 높이에 있어
+  겹쳤다(실측 x 207~308).
+
+  처음에는 `top: 6rem` 으로 고정했는데, 화면이 조금만 넓으면 검색창과 "내 단지" 가 **한 줄에
+  들어가** 줄 높이가 절반이 되고 그만큼 **빈 자리가 생겼다**(사용자 지적: "지도 설정이 너무
+  아래로 떨어져 있다"). 그래서 `App` 이 **검색창 줄의 실제 높이를 재서** 넘겨준다.
+
+  검색을 위에 두는 쪽을 골랐다. 지도에서 먼저 하는 일은 "찾기" 이고, 배경지도·조건은 찾은
+  뒤에 만지는 것이다.
+*/
+const rightStackPhoneStyle = (overlayTop) => ({
+  ...rightStackStyle,
+  // 0.75rem(검색창 줄의 윗여백) + 줄 높이 + 0.4rem(사이 간격)
+  top: "calc(0.75rem + " + Math.round(overlayTop || 0) + "px + 0.4rem)",
+});
 // 조건은 펼친 목록이 지도 위로 떠야 해서 자리만 잡아 준다(목록 위치는 PinFilter 가 정한다)
 // 조건과 주변시설을 **세로로** 쌓는다(가로로 두면 좁은 화면에서 지도를 가린다)
 const filterSlotStyle = {

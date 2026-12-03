@@ -200,6 +200,10 @@
     pre {
       font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
     }
+  
+    /* 머리말의 가로 스크롤 막대를 지운다(인라인 스타일로는 ::-webkit-scrollbar 를 못 쓴다).
+       왜 지우는지는 src/components/Header.js 의 headerRightPhoneStyle 주석 참고. */
+    header div::-webkit-scrollbar { display: none; }
   </style>
 </head>
 

@@ -240,7 +240,9 @@ const fieldStyle = {
   display: "flex",
   alignItems: "center",
   gap: "0.45rem",
-  width: "min(17rem, calc(100vw - 8rem))",
+  // 좁은 화면에서는 남는 만큼만 차지한다(100vw-8rem 은 폰에서 여전히 넘쳤다)
+  width: "min(17rem, calc(100vw - 5.5rem))",
+  maxWidth: "100%",
   // 높이는 조건 거르개와 **같은 값**을 받는다(`theme.js` 의 rowHeight) — 각자 여백으로
   // 정하면 1~2px 어긋난다. 그래서 위아래 여백을 주지 않고 가운데 정렬로 맞춘다.
   height: rowHeight,

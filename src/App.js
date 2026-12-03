@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   PROPERTY_TYPES,
   fetchComplexes,
@@ -25,6 +25,7 @@ import Header from "./components/Header";
 import ComingSoon from "./components/ComingSoon";
 import EstateMap from "./components/EstateMap";
 import MapSidePanel, { mapOverlayLeft } from "./components/MapSidePanel";
+import useIsPhone, { readIsPhoneOnce } from "./useIsPhone";
 import ComplexDetail from "./components/ComplexDetail";
 import ComplexSearch from "./components/ComplexSearch";
 import PinFilter, { EMPTY_PIN_FILTER } from "./components/PinFilter";
@@ -119,6 +120,52 @@ const PANEL_TABS = [
 ];
 
 function App() {
+  /*
+    **폰에서는 패널이 지도를 덮는 창이다**(2026-12-02). 겹치는 것들을 패널 폭만큼 밀면
+    화면 밖으로 나가 문서가 가로로 넓어졌다(실측 794px) — 폰에서는 밀지 않는다.
+  */
+  const isPhone = useIsPhone();
+
+  /*
+    **헤더를 접고 펴는 동안 지도 칸의 크기를 묶어 둔다**(2026-12-02).
+
+    헤더 높이가 바뀌면 지도 칸도 함께 바뀌고 OpenLayers 가 **매 프레임 지도를 다시
+    그린다** — 접기가 28fps(최악 89ms)로 떨어져 "덜그럭" 거리던 원인이다(지도가 없는
+    소개 화면은 같은 코드로 53fps). 그동안 **지도 그림판만** 화면 높이로 잡아 두면 지도는
+    **시작과 끝에 한 번씩만** 크기를 맞춘다(실측 13프레임 → 31프레임).
+
+    묶는 자리는 `EstateMap` 안의 **지도 그림판 하나**다(`frozen`). 바깥 껍데기를 늘리면
+    왼쪽 패널까지 같이 늘어나 그 아래가 잘린다.
+  */
+  const [headerAnimating, setHeaderAnimating] = useState(false);
+
+  /*
+    **지도 위 오른쪽 도구 묶음은 검색창 줄 바로 아래에 선다**(2026-12-03).
+
+    처음에는 폰에서 `top: 6rem` 으로 고정했는데, 화면이 조금만 넓어도 검색창과 "내 단지" 가
+    **한 줄에 들어가** 줄 높이가 절반이 되고 그만큼 **빈 자리가 생겼다**(사용자 지적:
+    "지도 설정이 너무 아래로 떨어져 있다").
+
+    그래서 숫자로 적지 않고 **검색창 줄의 실제 높이를 재서** 넘긴다. 줄이 한 줄이면 바로
+    아래, 두 줄이면 그만큼 아래가 된다.
+  */
+  const searchRowRef = useRef(null);
+  const [searchRowHeight, setSearchRowHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = searchRowRef.current;
+    if (!el) {
+      return undefined;
+    }
+    const measure = () => setSearchRowHeight(el.getBoundingClientRect().height);
+    measure();
+    if (typeof ResizeObserver !== "function") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
   // 매물 종류(아파트·오피스텔·빌라) — 헤더 네비가 고르고, 그대로 API 경로 조각이 된다
   const [propertyType, setPropertyType] = useState("apt");
   // 서버가 알려 주는 종류별 서비스 여부. 받기 전에는 api.js 의 기본값을 쓴다
@@ -213,7 +260,12 @@ function App() {
   const [mineRows, setMineRows] = useState([]);
   const [mineLoading, setMineLoading] = useState(false);
   const mineLoadedRef = useRef(0);
-  const [panelOpen, setPanelOpen] = useState(true);
+  /*
+    **폰에서는 접은 채로 연다**(2026-12-02). 패널이 화면을 꽉 채우므로 열어 두면 지도가
+    아예 보이지 않는다 — 지도를 보러 온 화면에서 지도가 안 보이면 길을 잃는다.
+    손잡이를 누르면 펼쳐진다. 큰 화면은 종전대로 펼친 채로 연다(둘이 나란히 선다).
+  */
+  const [panelOpen, setPanelOpen] = useState(() => !readIsPhoneOnce());
   const [fromYm, setFromYm] = useState("");
   const [toYm, setToYm] = useState("");
   const [aptNm, setAptNm] = useState("");
@@ -729,6 +781,7 @@ function App() {
         username={username}
         onLogout={handleLogout}
         hubUrl={resolveHubUrl()}
+        onCollapseAnimating={setHeaderAnimating}
       />
 
       {/* 준비되지 않은 이유를 서버가 알려 주면(detail) 그대로 보여 준다 — "준비되지 않았다"만
@@ -743,7 +796,7 @@ function App() {
 
       {page === "data" && loadError && <div style={errorBannerStyle}>{loadError}</div>}
 
-      <main style={page === "data" ? mapMainStyle : mainStyle}>
+      <main style={page === "data" ? mapMainStyle : isPhone ? { ...mainStyle, ...mainPhoneStyle } : mainStyle}>
         {page === "about" && <About meta={meta} regionCount={regions.length} logUrl={LOG_URL} />}
         {page === "contact" && <Contact />}
         {page === "mine" && (
@@ -775,6 +828,8 @@ function App() {
               onRegionChange={handleMapRegionChange}
               onSelectComplex={handleSelectComplexFromMap}
               onBoundaryArea={setComplexAreaM2}
+              frozen={headerAnimating}
+              overlayTop={isPhone ? searchRowHeight : 0}
               pinFilter={pinFilter}
               onPinCount={setPinCount}
               memberMarks={memberMarks}
@@ -885,7 +940,7 @@ function App() {
                 헤더에 있을 때는 헤더를 접으면 함께 사라졌고, 오른쪽 묶음이 꽉 차 둘째 줄로
                 밀려 접기 버튼과 겹쳐 보였다. 패널 **다음에** 두어 결과 목록이 패널보다
                 위에 그려지게 한다. */}
-            <div style={mapSearchStyle(mapOverlayLeft(panelOpen, Boolean(selectedComplex)))}>
+            <div ref={searchRowRef} style={mapSearchStyle(mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone), isPhone, panelOpen)}>
               <ComplexSearch propertyType={propertyType} onSelect={handleSelectComplexFromSearch} />
               {/* 담아 둔 단지·메모를 지도를 떠나지 않고 본다(2026-11-25) */}
               <MinePopover
@@ -924,17 +979,34 @@ const mapShellStyle = { position: "absolute", inset: 0 };
  * 한쪽만 고쳐져 겹친다. 패널이 열리고 닫힐 때 <b>같은 곡선·같은 시간으로 함께 움직인다</b>
  * (패널의 `transform` 전환과 맞췄다. 어긋나면 검색창이 패널을 타고 넘는 것처럼 보인다).
  */
-const mapSearchStyle = (left) => ({
+const mapSearchStyle = (left, isPhone, panelOpen) => ({
+  /*
+    **폰에서 패널을 펼치면 감춘다**(2026-12-02). 패널이 화면을 꽉 채우므로 지도가 보이지
+    않는데, 지도 위에 두는 검색창·"내 단지" 가 그 위에 떠 **단지 이름을 가렸다**.
+    둘 다 패널 안에 같은 기능이 있다(단지 찾기 · "내 단지" 탭).
+  */
+  display: isPhone && panelOpen ? "none" : "flex",
   position: "absolute",
   top: "0.75rem",
   left: left + 12 + "px",
+  /*
+    **오른쪽 끝을 모든 폭에서 묶어 둔다**(2026-12-03). 폰에서만 묶었더니 태블릿(768px)에서
+    넘쳤다 — 그 폭은 패널이 380px 로 그대로 서는 쪽인데, 패널(380) + 손잡이·여백(36) +
+    검색창(272) + "내 단지"(108) 를 더하면 804px 이다(실측).
+  */
+  right: "0.75rem",
   zIndex: 6,
   transition: "left 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
   // 검색창과 거르개가 한 줄에 선다. `flex-start` 로 두어 거르개 패널이 펼쳐져도
-  // 검색창이 아래로 밀리지 않는다.
-  display: "flex",
+  // 검색창이 아래로 밀리지 않는다(위에서 display 를 정한다).
   alignItems: "flex-start",
   gap: "0.5rem",
+  /*
+    폰에서는 **줄바꿈을 허용하고 줄어들게** 둔다. 검색창(17rem)과 "내 단지" 단추를 한 줄에
+    묶으면 390px 화면을 24px 넘겨 문서가 가로로 넓어졌다(2026-12-02 실측).
+  */
+  flexWrap: "wrap",
+  minWidth: 0,
 });
 
 
@@ -964,5 +1036,8 @@ const mainStyle = {
   width: "100%",
   margin: "0 auto",
 };
+
+/* 폰: 좌우 여백을 줄여 글·카드가 쓸 폭을 넓힌다(390px 에서 48px 은 1/8 이다) */
+const mainPhoneStyle = { padding: "1.1rem 0.9rem 1.2rem" };
 
 

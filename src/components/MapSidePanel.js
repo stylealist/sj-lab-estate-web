@@ -6,6 +6,7 @@ import TradeTable from "./TradeTable";
 import RankingList from "./RankingList";
 import { chip, chipOn, colors, input } from "../theme";
 import { formatCount, formatManwon, formatYmLong } from "../api";
+import useIsPhone from "../useIsPhone";
 
 /**
  * 지도 왼쪽 패널 — 호갱노노의 좌측 목록에 해당한다.
@@ -88,6 +89,11 @@ function MapSidePanel({
     [emdList, sggCd]
   );
 
+  /*
+    폰에서는 패널이 **지도를 덮는 창**이다(옆칸이 아니다). 폭·겹침 자리를 그에 맞춰 바꾼다.
+  */
+  const isPhone = useIsPhone();
+
   const monthSelectOptions = useMemo(
     () => (monthOptions || []).map((ym) => ({ value: String(ym), label: formatYmLong(ym) })),
     [monthOptions]
@@ -95,7 +101,7 @@ function MapSidePanel({
 
   if (complexView) {
     return (
-      <div style={shellStyle(open, COMPLEX_WIDTH)}>
+      <div style={shellStyle(open, COMPLEX_WIDTH, isPhone)}>
         <aside style={complexPanelStyle}>
           <div style={complexTopStyle}>
             <span style={complexTopTextStyle} title={regionName}>
@@ -110,7 +116,7 @@ function MapSidePanel({
   }
 
   return (
-    <div style={shellStyle(open, PANEL_WIDTH)}>
+    <div style={shellStyle(open, PANEL_WIDTH, isPhone)}>
       <aside style={panelStyle}>
       <div style={panelHeadStyle}>
         <div style={{ minWidth: 0 }}>
@@ -298,10 +304,22 @@ function MapSidePanel({
  */
 function PanelHandle({ open, onToggle }) {
   const [hovered, setHovered] = React.useState(false);
+  /*
+    **폰에서는 손잡이를 패널 안쪽에 붙인다**(2026-12-02). 패널이 화면을 꽉 채우므로 바깥에
+    두면 화면을 24px 넘겨 문서가 가로로 넓어진다(실측). 접었을 때도 엿보기 폭(4px) 안에
+    들어와 손잡이가 화면 왼쪽 끝에 남는다.
+  */
+  const isPhone = useIsPhone();
+  /*
+    폰에서는 **펼쳤을 때만** 안쪽에 붙인다. 접었을 때까지 안쪽에 두면 패널이 거의 다
+    왼쪽으로 빠져 나가 **손잡이가 4px 만 보여** 누를 수가 없다(2026-12-02 실측).
+    접었을 때는 종전처럼 바깥으로 내보내면 온전히 보이고, 그래도 화면을 넘지 않는다.
+  */
+  const base = isPhone && open ? { ...handleStyle, ...handlePhoneStyle } : handleStyle;
   return (
     <button
       type="button"
-      style={hovered ? { ...handleStyle, ...handleHoverStyle } : handleStyle}
+      style={hovered ? { ...base, ...handleHoverStyle } : base}
       onClick={onToggle}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -394,7 +412,15 @@ const HANDLE_WIDTH = 24;
  * <p>패널 폭을 화면(`App.js`) 쪽에 또 적으면 폭을 바꿀 때 한쪽만 고쳐져 겹친다. 폭을 아는 곳은
  * 이 파일뿐이므로 거리도 여기서 정한다. 패널이 접히면 남는 건 엿보기 폭(4px) + 손잡이뿐이다.
  */
-export function mapOverlayLeft(open, complexOpen) {
+export function mapOverlayLeft(open, complexOpen, isPhone) {
+  /*
+    **폰에서는 밀지 않는다**(2026-12-02). 패널이 화면 폭을 거의 다 쓰므로 그만큼 밀면
+    검색창·"내 단지" 가 화면 밖으로 나가 **문서가 가로로 넓어진다**(실측 794px).
+    폰에서 패널은 지도를 덮는 창이지 옆칸이 아니다 — 겹치는 것들은 제자리에 둔다.
+  */
+  if (isPhone) {
+    return HANDLE_WIDTH;
+  }
   const width = complexOpen ? COMPLEX_WIDTH : PANEL_WIDTH;
   return (open ? width : PEEK_WIDTH) + HANDLE_WIDTH;
 }
@@ -409,14 +435,20 @@ export function mapOverlayLeft(open, complexOpen) {
  * <p>손잡이가 패널 <b>오른쪽 바깥</b>에 붙으므로 그릇은 넘치게 둔다(`overflow: visible`) —
  * 둥근 모서리로 잘라내는 일은 안쪽 패널이 맡는다.
  */
-const shellStyle = (open, width) => ({
+const shellStyle = (open, width, isPhone) => ({
   position: "absolute",
   top: 0,
   left: 0,
   bottom: 0,
-  width: width + "px",
+  /*
+    폰에서는 **화면을 꽉 채우는 창**이다. 380~420px 를 그대로 두면 좁은 화면에서 글자가
+    눌려 읽히지 않고, 지도도 가려 둘 다 못 쓰는 상태가 된다. 접으면 지도가 온전히 보인다.
+  */
+  width: isPhone ? "100%" : width + "px",
   maxWidth: "100%",
-  transform: open ? "translateX(0)" : "translateX(-" + (width - PEEK_WIDTH) + "px)",
+  transform: open
+    ? "translateX(0)"
+    : "translateX(calc(-100% + " + PEEK_WIDTH + "px))",
   transition: "transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
   zIndex: 5,
   overflow: "visible",
@@ -488,13 +520,26 @@ const handleStyle = {
   justifyContent: "center",
   padding: 0,
   background: colors.surfaceSolid,
-  border: `1px solid ${colors.line}`,
+  // **낱개로만 적는다.** `border` 줄임말에 `borderLeft` 를 덮어쓰면 리액트가 섞였다고
+  // 경고하고, 폰에서는 좌우를 뒤집으므로 그 경고가 늘 난다(2026-12-02).
+  borderTop: `1px solid ${colors.line}`,
+  borderRight: `1px solid ${colors.line}`,
+  borderBottom: `1px solid ${colors.line}`,
   borderLeft: "none",
   borderRadius: "0 6px 6px 0",
   boxShadow: "2px 0 8px rgba(4, 9, 20, 0.4)",
   color: colors.textSoft,
   cursor: "pointer",
   transition: "background 0.2s ease, color 0.2s ease",
+};
+
+/* 폰: 패널 안쪽 오른쪽 끝에 붙인다(바깥에 두면 화면을 넘긴다) */
+const handlePhoneStyle = {
+  right: 0,
+  borderRadius: "6px 0 0 6px",
+  borderLeft: `1px solid ${colors.line}`,
+  borderRight: "none",
+  boxShadow: "-2px 0 8px rgba(4, 9, 20, 0.4)",
 };
 
 const handleHoverStyle = { background: colors.raisedHover, color: colors.text };
@@ -595,7 +640,7 @@ const complexItemStyle = {
 const complexItemActiveStyle = {
   ...complexItemStyle,
   background: colors.accentSoft,
-  borderColor: colors.accentSolid,
+  border: `1px solid ${colors.accentSolid}`,
 };
 
 const complexItemMainStyle = {
