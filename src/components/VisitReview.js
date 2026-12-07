@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   deleteReview,
   deleteReviewFile,
+  fetchNote,
   fetchReview,
   fetchReviewFileBlob,
   isLoggedIn,
@@ -11,6 +12,7 @@ import {
   uploadReviewFile,
 } from "../api";
 import { colors, input, primaryButton } from "../theme";
+import { openVisitReport } from "./visitReport";
 
 /*
   임장 체크리스트(2026-12-01).
@@ -66,7 +68,16 @@ const blankDraft = () => {
   return base;
 };
 
-function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, extraReady, onChanged }) {
+function VisitReview({
+  propertyType,
+  aptSeq,
+  reviewReady,
+  fileReady,
+  extraReady,
+  onChanged,
+  // 보고서 머리말에 넣을 단지 정보 — 상세 화면이 이미 들고 있는 값을 그대로 받는다
+  complex,
+}) {
   const [open, setOpen] = useState(false);
   const [row, setRow] = useState(null);
   const [draft, setDraft] = useState(blankDraft);
@@ -75,6 +86,8 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, extraReady,
   const [busyFile, setBusyFile] = useState(false);
   const [error, setError] = useState("");
   const [confirmDrop, setConfirmDrop] = useState(false);
+  // 보고서를 만드는 동안(사진을 받아 글자로 바꾸는 데 시간이 걸린다)
+  const [reporting, setReporting] = useState(false);
   // 크게 보고 있는 첨부(2026-12-01 사용자 지적: "사진이 너무 작아서 보이질 않아")
   const [viewing, setViewing] = useState(null);
   const rootRef = useRef(null);
@@ -144,6 +157,34 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, extraReady,
   }, [open, viewing]);
 
   if (!enabled) return null;
+
+  /*
+    **보고서는 저장한 것이 아니라 지금 화면의 값으로 만든다**(`draft`). 점수를 고치고
+    저장을 누르지 않은 채 보고서를 뽑으면 **눈에 보이는 것과 종이가 달라진다.**
+    메모는 다른 단추(`FavoriteBar`)가 들고 있어 그때그때 받아 온다 — 없으면 빼고 만든다.
+  */
+  const makeReport = () => {
+    if (reporting) return;
+    setReporting(true);
+    setError("");
+    fetchNote(aptSeq)
+      .then((data) => (data && data.note) || "")
+      .catch(() => "")
+      .then((note) =>
+        openVisitReport({
+          aptSeq,
+          complex: complex || {},
+          review: draft,
+          files,
+          note,
+        })
+      )
+      .then((reason) => {
+        if (reason) setError(reason);
+      })
+      .catch((e) => setError((e && e.message) || "보고서를 만들지 못했습니다."))
+      .finally(() => setReporting(false));
+  };
 
   const setScore = (key, score) => {
     // 같은 별을 다시 누르면 지운다 — "잘못 눌렀다" 를 되돌릴 길이 있어야 한다
@@ -424,6 +465,19 @@ function VisitReview({ propertyType, aptSeq, reviewReady, fileReady, extraReady,
                 </button>
               )}
               <span style={{ flex: 1 }} />
+              {/*
+                **보고서는 지우기와 닫기 사이**에 둔다. 다 적고 나서 누르는 것이라
+                저장 옆이 맞지만, 저장과 나란히 두면 어느 쪽이 "끝내는" 단추인지 헷갈린다.
+              */}
+              <button
+                type="button"
+                style={cancelStyle}
+                onClick={makeReport}
+                disabled={saving || reporting}
+                title="인쇄하거나 PDF 로 저장할 수 있는 한 장을 만듭니다"
+              >
+                {reporting ? "만드는 중…" : "보고서"}
+              </button>
               <button type="button" style={cancelStyle} onClick={() => setOpen(false)} disabled={saving}>
                 닫기
               </button>

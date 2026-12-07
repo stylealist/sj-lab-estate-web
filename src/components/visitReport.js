@@ -1,0 +1,294 @@
+import { fetchReviewFileBlob } from "../api";
+import { REVIEW_ITEMS } from "./VisitReview";
+
+/*
+  **임장 보고서 한 장**(2026-12-04 사용자 요청).
+
+  현장에서 매긴 점수와 사진은 화면 안에만 있어, 같이 보러 간 사람에게 보여 주거나 나중에
+  모아 보려면 일일이 다시 열어야 했습니다. 한 장으로 뽑아 인쇄하거나 PDF 로 저장합니다.
+
+  **왜 새 창에 그려 인쇄하는가**
+  - 이 저장소는 **CSS 파일도 라이브러리도 들이지 않는 것이 규칙**입니다(인라인 스타일 + SVG).
+    PDF 만드는 라이브러리를 넣으면 번들이 수백 KB 늘고, 한글 글꼴까지 따로 실어야 합니다.
+  - 브라우저 인쇄는 **"PDF 로 저장" 이 이미 들어 있습니다.** 종이로 뽑는 사람도 그대로 씁니다.
+  - 지금 화면에 인쇄용 규칙을 끼워 넣으면 **본문 전체를 숨기는 CSS** 가 필요해집니다.
+    새 창은 그 보고서만 들어 있어 섞일 것이 없습니다.
+
+  **사진은 글자로 바꿔 넣습니다**(data URL). 첨부는 토큰이 있어야 받을 수 있어 새 창이
+  주소만으로는 못 가져옵니다. 그래서 이 창에서 받아 글자로 바꾼 뒤 보고서에 넣습니다.
+  동영상은 종이에 담을 수 없으므로 **개수만** 적습니다.
+*/
+
+const MAX_PHOTOS = 8;
+
+/** HTML 에 그대로 넣을 수 없는 글자를 바꾼다. */
+function esc(value) {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function stars(score) {
+  const n = Math.max(0, Math.min(5, Number(score) || 0));
+  // 채운 별과 빈 별을 따로 감싼다 — 한 덩어리면 색을 하나만 줄 수 있어
+  // 몇 개를 매겼는지가 한눈에 들어오지 않는다.
+  return "<b>" + "★".repeat(n) + "</b><i>" + "☆".repeat(5 - n) + "</i>";
+}
+
+function today() {
+  const d = new Date();
+  const p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 첨부 하나를 글자(data URL)로 바꾼다. 실패하면 건너뛴다. */
+function toDataUrl(aptSeq, fileId) {
+  return fetchReviewFileBlob(aptSeq, fileId)
+    .then(
+      (blob) =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        })
+    )
+    .catch(() => null);
+}
+
+/**
+ * 보고서를 새 창에 그리고 인쇄 창을 띄운다.
+ *
+ * @returns {Promise<string>} 빈 문자열이면 성공, 아니면 사용자에게 보여 줄 까닭
+ */
+export async function openVisitReport({ aptSeq, complex, review, files, note }) {
+  /*
+    **창을 먼저 연다.** 사진을 받은 뒤에 열면 브라우저가 "사용자가 누른 것" 으로 보지 않아
+    팝업 차단에 걸립니다(받는 데 몇 백 ms 가 걸리기 때문).
+  */
+  const win = window.open("", "_blank");
+  if (!win) {
+    return "팝업이 막혀 있습니다. 이 사이트의 팝업을 허용해 주세요.";
+  }
+  win.document.write(
+    '<!doctype html><meta charset="utf-8"><title>임장 보고서</title>' +
+      '<body style="margin:0;padding:2.4rem 1.8rem;color:#f8fafc;' +
+      'font-family:system-ui,sans-serif;' +
+      'background:linear-gradient(160deg,#182b4d 0%,#1b3159 55%,#203766 100%)">' +
+      '<div style="font-size:.8rem;letter-spacing:.2em;color:#7cb0f5">임장 보고서</div>' +
+      '<div style="margin-top:.6rem;font-size:1.05rem">보고서를 만드는 중…</div></body>'
+  );
+  win.document.close();
+
+  const photos = (files || []).filter((f) => f.kind === "PHOTO").slice(0, MAX_PHOTOS);
+  const videoCount = (files || []).filter((f) => f.kind === "VIDEO").length;
+  const shots = [];
+  for (const f of photos) {
+    const url = await toDataUrl(aptSeq, f.file_id);
+    if (url) shots.push({ url, caption: f.caption || "" });
+  }
+
+  if (win.closed) return "";
+
+  const scored = REVIEW_ITEMS.filter((item) => Number(review && review[item.key]) > 0);
+  const average = scored.length
+    ? (scored.reduce((sum, item) => sum + Number(review[item.key]), 0) / scored.length).toFixed(1)
+    : null;
+
+  const address = [complex.sggNm, complex.umdNm, complex.jibun].filter(Boolean).join(" ");
+  const meta = [address, complex.buildYear ? `${complex.buildYear}년 준공` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+  const html = `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>임장 보고서 · ${esc(complex.aptNm || aptSeq)}</title>
+<style>
+  /*
+    **사이트와 같은 색 · 구성으로 맞춘 보고서**(2026-12-08 사용자 요청).
+
+    머리말은 사이트 헤더와 같은 남색 띠(linear-gradient 120deg #0b1424 → #142440 → #1b3159)이고
+    강조색도 같은 파랑(#2563eb → #1d4ed8), 별은 사이트의 노랑을 쓴다.
+    **본문 바탕은 흰색으로 둔다** — 종이로 뽑을 때 남색을 깔면 잉크를 통째로 먹고 글자도 흐려진다.
+
+    **print-color-adjust: exact 가 없으면 남색 띠가 인쇄에서 하얗게 빠진다**(브라우저가
+    배경을 지우는 기본 동작). 띠와 강조 상자에만 걸어 둔다.
+  */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0; color: #1e293b; background: #fff;
+    font-family: "Malgun Gothic", "맑은 고딕", system-ui, -apple-system, sans-serif;
+    font-size: 13px; line-height: 1.6; word-break: keep-all;
+  }
+  /*
+    띠의 위 여백이 넉넉한 것은 **단추 줄이 화면 위에 떠 있기 때문**이다. 좁게 두었더니
+    오른쪽 "다녀온 날 / 작성한 날" 이 단추에 가렸다(실측). 인쇄할 때는 단추가 사라지므로
+    아래 @media print 에서 되돌린다.
+  */
+  .band {
+    padding: 56px 30px 20px;
+    background: linear-gradient(120deg, #0b1424 0%, #142440 55%, #1b3159 100%);
+    color: #f8fafc;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .band-in { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  .kicker { font-size: 10.5px; letter-spacing: 0.2em; color: #7cb0f5; margin-bottom: 7px; }
+  h1 { font-size: 22px; margin: 0 0 5px; color: #fff; letter-spacing: -0.01em; }
+  .meta { color: rgba(226, 232, 240, 0.74); font-size: 12.5px; }
+  .stamp { text-align: right; color: rgba(226, 232, 240, 0.74); font-size: 11.5px;
+           white-space: nowrap; line-height: 1.75; }
+  .stamp b { color: #f8fafc; font-weight: 600; }
+  .page { padding: 18px 30px 30px; }
+  h2 { font-size: 12.5px; margin: 22px 0 8px; padding-bottom: 6px; color: #1b3159;
+       letter-spacing: 0.05em; border-bottom: 1px solid #d9e3f5;
+       display: flex; align-items: center; gap: 7px; }
+  h2::before { content: ""; width: 3px; height: 12px; border-radius: 2px;
+               background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+               -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 7px 9px; border-bottom: 1px solid #e6ecf7; text-align: left;
+           vertical-align: top; }
+  th { width: 86px; color: #5b7099; font-weight: 500; }
+  tr.sum th, tr.sum td { background: #f2f6fd; border-bottom: none; color: #1b3159;
+                         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .stars { font-size: 15px; letter-spacing: 1px; }
+  .stars b { color: #f0a500; font-weight: 400; }
+  .stars i { color: #ccd8ec; font-style: normal; }
+  .avg { font-weight: 700; color: #1d4ed8; }
+  .quote { margin: 0; padding: 11px 13px; background: #f2f6fd; color: #243b61;
+           border-left: 3px solid #2563eb; border-radius: 0 8px 8px 0;
+           white-space: pre-wrap;
+           -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .shots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .shot { border: 1px solid #dde5f4; border-radius: 8px; overflow: hidden;
+          break-inside: avoid; }
+  .shot img { display: block; width: 100%; height: 150px; object-fit: cover; }
+  .shot figcaption { padding: 6px 9px; font-size: 11.5px; color: #45597d;
+                     background: #f6f9fe; border-top: 1px solid #e9eff9; }
+  .empty { color: #9aa8c0; }
+  footer { margin: 0 30px; padding: 10px 0 30px; border-top: 1px solid #e6ecf7;
+           color: #93a3bd; font-size: 11px; display: flex;
+           justify-content: space-between; gap: 12px; }
+  .bar { position: fixed; right: 16px; top: 14px; display: flex; gap: 8px; }
+  .bar button { font: inherit; font-size: 12.5px; padding: 7px 15px; cursor: pointer;
+                border-radius: 999px; border: 1px solid #cbd5e1; background: #fff;
+                color: #334155; }
+  .bar .go { background: linear-gradient(140deg, #2563eb 0%, #1d4ed8 100%);
+             border-color: #1d4ed8; color: #fff; font-weight: 600;
+             box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3); }
+  /* 좁은 화면(휴대폰)에서는 위아래로 세운다 — 머리말 오른쪽 날짜가 밀려 넘치기 때문 */
+  @media (max-width: 560px) {
+    .band { padding: 52px 18px 16px; }
+    .band-in { flex-direction: column; align-items: flex-start; gap: 10px; }
+    .stamp { text-align: left; }
+    .page { padding: 16px 18px 24px; }
+    footer { margin: 0 18px; flex-direction: column; gap: 4px; }
+    .shots { grid-template-columns: 1fr; }
+    .bar { right: 10px; top: 10px; }
+  }
+  /* 인쇄할 때는 단추를 빼고 여백을 종이에 맞춘다 */
+  @media print {
+    .bar { display: none; }
+    body { font-size: 11.5px; }
+    /* 띠와 본문의 왼쪽 끝을 맞춘다 — 띠에만 안쪽 여백을 주면 제목이 본문보다 밀려 보인다 */
+    .band { padding: 14px 16px 13px; }
+    .page { padding: 14px 16px 0; }
+    footer { margin: 0 16px; padding-bottom: 0; }
+    .shot img { height: 125px; }
+    @page { margin: 13mm; }
+  }
+</style></head>
+<body>
+  <div class="bar">
+    <button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>
+    <button type="button" onclick="window.close()">닫기</button>
+  </div>
+
+  <header class="band">
+    <div class="band-in">
+      <div>
+        <div class="kicker">sj-lab 부동산 실거래 · 임장 보고서</div>
+        <h1>${esc(complex.aptNm || aptSeq)}</h1>
+        <div class="meta">${esc(meta || "주소 정보 없음")}</div>
+      </div>
+      <div class="stamp">
+        다녀온 날 <b>${esc((review && review.visit_date) || "-")}</b><br>
+        작성한 날 <b>${esc(today())}</b>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+  <h2>직접 보고 매긴 점수</h2>
+  <table>
+    ${
+      scored.length
+        ? REVIEW_ITEMS.map((item) => {
+            const v = Number(review && review[item.key]) || 0;
+            return `<tr><th>${esc(item.label)}</th><td>${
+              v > 0
+                ? `<span class="stars">${stars(v)}</span> ${v}점`
+                : '<span class="empty">보지 않음</span>'
+            }</td></tr>`;
+          }).join("")
+        : '<tr><td colspan="2" class="empty">아직 매긴 점수가 없습니다.</td></tr>'
+    }
+    ${average ? `<tr class="sum"><th>평균</th><td class="avg">${esc(average)}점 · ${scored.length}개 항목</td></tr>` : ""}
+  </table>
+
+  <h2>한 줄평</h2>
+  ${
+    review && review.remark
+      ? `<p class="quote">${esc(review.remark)}</p>`
+      : '<p class="empty">적어 둔 한 줄평이 없습니다.</p>'
+  }
+
+  ${
+    note
+      ? `<h2>메모</h2><p class="quote">${esc(note)}</p>`
+      : ""
+  }
+
+  <h2>사진${shots.length ? ` · ${shots.length}장` : ""}</h2>
+  ${
+    shots.length
+      ? `<div class="shots">${shots
+          .map(
+            (s) =>
+              `<figure class="shot" style="margin:0"><img src="${s.url}" alt="">` +
+              (s.caption ? `<figcaption>${esc(s.caption)}</figcaption>` : "") +
+              "</figure>"
+          )
+          .join("")}</div>`
+      : '<p class="empty">붙여 둔 사진이 없습니다.</p>'
+  }
+  ${
+    videoCount
+      ? `<p class="empty" style="margin-top:8px">동영상 ${videoCount}개는 종이에 담을 수 없어 뺐습니다. 사이트에서 볼 수 있습니다.</p>`
+      : ""
+  }
+  ${
+    (files || []).filter((f) => f.kind === "PHOTO").length > MAX_PHOTOS
+      ? `<p class="empty" style="margin-top:8px">사진이 많아 ${MAX_PHOTOS}장까지만 담았습니다.</p>`
+      : ""
+  }
+
+  </main>
+
+  <footer>
+    <span>sj-lab 부동산 실거래에서 뽑았습니다</span>
+    <span>${esc(aptSeq)}</span>
+  </footer>
+</body></html>`;
+
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  return "";
+}
+
+export default openVisitReport;

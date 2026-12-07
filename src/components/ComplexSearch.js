@@ -141,8 +141,8 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
           type="text"
           value={keyword}
           disabled={disabled}
-          placeholder="단지명으로 전국 검색"
-          aria-label="단지명으로 전국 검색"
+          placeholder="단지명 · 주소로 전국 검색"
+          aria-label="단지명이나 주소로 전국 검색"
           autoComplete="off"
           style={inputStyle}
           onChange={(event) => {
@@ -182,7 +182,9 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
           {!loading && !failed && items.length === 0 && (
             <div style={noteStyle}>
               <b style={noteStrongStyle}>{trimmed}</b> 로 찾은 단지가 없습니다.
-              <span style={noteHintStyle}>단지명의 일부만 넣어 보세요(예: 래미안).</span>
+              <span style={noteHintStyle}>
+                이름 일부(래미안)나 주소(대치동 316 · 삼성로 212)를 넣어 보세요.
+              </span>
             </div>
           )}
 
@@ -203,10 +205,20 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
                 >
                   <span style={rowMainStyle}>
                     <span style={rowNameStyle}>{item.apt_nm || "(이름 없음)"}</span>
+                    {/*
+                      **주소로 걸린 줄은 그 주소를 보여 준다**(2026-12-04). 읍면동까지만 적으면
+                      "왜 이게 나왔지" 가 된다 — 넣은 글자가 어디에 맞았는지 보여야 한다.
+                      이름으로 걸린 줄은 종전처럼 지역만 적는다(주소까지 적으면 길어진다).
+                    */}
                     <span style={rowRegionStyle}>
-                      {[item.sgg_nm, item.umd_nm].filter(Boolean).join(" ")}
+                      {item.matched_by === "address"
+                        ? [item.sgg_nm, item.address_jibun || item.umd_nm].filter(Boolean).join(" ")
+                        : [item.sgg_nm, item.umd_nm].filter(Boolean).join(" ")}
                       {item.build_year ? ` · ${item.build_year}년` : ""}
                     </span>
+                    {item.matched_by === "address" && item.address_road && (
+                      <span style={rowRoadStyle}>{item.address_road}</span>
+                    )}
                   </span>
                   <span style={rowSideStyle}>
                     {Number(item.deal_count) > 0 && (
@@ -347,6 +359,16 @@ const rowNameStyle = {
 const rowRegionStyle = {
   fontSize: "0.76rem",
   color: colors.textFaint,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+
+/* 도로명 주소 — 지번 줄 아래에 한 단 더 옅게 */
+const rowRoadStyle = {
+  fontSize: "0.72rem",
+  color: colors.textFaint,
+  opacity: 0.85,
   whiteSpace: "nowrap",
   overflow: "hidden",
   textOverflow: "ellipsis",

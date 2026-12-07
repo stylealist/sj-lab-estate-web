@@ -241,6 +241,14 @@ function ComplexDetail({
             fileReady={reviewFileReady}
             extraReady={reviewExtraReady}
             onChanged={handleMemberChanged}
+            /* 보고서 머리말에 넣을 값 — 여기서 이미 들고 있으므로 다시 묻지 않는다 */
+            complex={{
+              aptNm: (detail && detail.apt_nm) || aptNm,
+              sggNm: detail && detail.sgg_nm,
+              umdNm: (detail && detail.umd_nm) || umdNm,
+              jibun: detail && detail.jibun,
+              buildYear: detail && detail.build_year,
+            }}
           />
           <button
             type="button"
