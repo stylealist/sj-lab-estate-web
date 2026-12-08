@@ -294,6 +294,15 @@ export const unlinkKakao = () => send("DELETE", "/member/kakao/link");
 export const setKakaoEnabled = (enabled) =>
   send("PUT", "/member/kakao/enabled", { enabled });
 
+/**
+ * 관심 단지의 **새 거래**도 카카오톡으로 받을지(2026-12-08).
+ *
+ * 목표가 알림(`setKakaoEnabled`)과 **따로**다 — 목표가 도달은 드물지만 새 거래는 흔해,
+ * 한 스위치로 묶으면 "목표가만 받고 싶다" 를 고를 수 없다.
+ */
+export const setKakaoNewDeal = (enabled) =>
+  send("PUT", "/member/kakao/new-deal", { enabled });
+
 /** 테스트 메시지 한 통 — 연결됐는지 사용자가 직접 확인한다. */
 export const sendKakaoTest = () => send("POST", "/member/kakao/test");
 

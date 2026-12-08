@@ -3,10 +3,11 @@ import {
   fetchKakaoStatus,
   sendKakaoTest,
   setKakaoEnabled,
+  setKakaoNewDeal,
   startKakaoLink,
   unlinkKakao,
 } from "../api";
-import { card, colors, ghostButton, primaryButton } from "../theme";
+import { card, checkbox, colors, ghostButton, primaryButton } from "../theme";
 
 /**
  * <b>목표가에 닿으면 카카오톡으로 알려 주기</b> — 연결·해제·시험 발송(2026-11-26 사용자 요청).
@@ -86,6 +87,9 @@ function KakaoLink({ reloadKey, notice, onChanged }) {
 
   const linked = Boolean(status.linked);
   const enabled = linked && status.enabled !== false;
+  // 새 거래 알림은 **따로 켠다**(기본 꺼짐). 컬럼이 없으면 줄 자체를 그리지 않는다.
+  const newDealReady = Boolean(status.new_deal_ready);
+  const newDeal = linked && status.notify_new_deal === true;
 
   return (
     <section style={wrapStyle}>
@@ -151,6 +155,36 @@ function KakaoLink({ reloadKey, notice, onChanged }) {
         </div>
       )}
 
+      {/*
+        **무엇을 받을지 고르는 줄**(2026-12-08). 목표가 도달은 드물지만 새 거래는 흔해,
+        하나의 스위치로 묶으면 "목표가만 받고 싶다" 를 고를 수 없다. 그래서 따로 둔다.
+      */}
+      {linked && enabled && newDealReady && (
+        <label style={switchRowStyle}>
+          <input
+            type="checkbox"
+            checked={newDeal}
+            disabled={busy}
+            onChange={() =>
+              run(
+                () => setKakaoNewDeal(!newDeal),
+                newDeal
+                  ? "새 거래 알림을 껐습니다."
+                  : "이제 담아 둔 단지에 새 거래가 올라오면 알려 드립니다."
+              )
+            }
+            style={checkbox(newDeal, false)}
+          />
+          <span style={{ minWidth: 0 }}>
+            <b>새 거래도 받기</b>
+            <span style={hintStyle}>
+              {" "}
+              담아 둔 단지에 거래가 올라오면 알려 드립니다(여러 곳이면 한 통으로 묶어서).
+            </span>
+          </span>
+        </label>
+      )}
+
       {/* 연결이 풀린 경우에만 알린다 — 평소에 오류 글이 떠 있으면 고장난 것처럼 보인다 */}
       {linked && !enabled && status.last_error && (
         <p style={warnStyle}>카카오 쪽 연결이 풀려 멈췄습니다. 다시 연결해 주세요.</p>
@@ -163,6 +197,17 @@ function KakaoLink({ reloadKey, notice, onChanged }) {
 export default KakaoLink;
 
 const wrapStyle = { ...card, padding: "1rem 1.1rem 1.1rem", marginBottom: "1.1rem" };
+
+/** 무엇을 받을지 고르는 줄. 체크칸은 사이트 공용(`theme.js`)을 쓴다. */
+const switchRowStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.5rem",
+  marginTop: "0.7rem",
+  fontSize: "0.82rem",
+  color: colors.text,
+  cursor: "pointer",
+};
 
 const headStyle = { display: "flex", alignItems: "flex-start", gap: "0.7rem" };
 

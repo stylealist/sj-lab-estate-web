@@ -401,7 +401,7 @@ function MyPage({
         {favorites.length === 0 ? (
           <div style={emptyStyle}>
             <b style={emptyTitleStyle}>담아 둔 단지가 없습니다</b>
-            실거래 화면에서 단지를 열고 <b>☆</b> 를 누르면 여기에 모이고, 지도 말풍선에도 별이
+            지도 화면에서 단지를 열고 <b>☆</b> 를 누르면 여기에 모이고, 지도 말풍선에도 별이
             붙습니다.
           </div>
         ) : shownFavorites.length === 0 ? (
