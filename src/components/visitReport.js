@@ -113,24 +113,42 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
 
     머리말은 사이트 헤더와 같은 남색 띠(linear-gradient 120deg #0b1424 → #142440 → #1b3159)이고
     강조색도 같은 파랑(#2563eb → #1d4ed8), 별은 사이트의 노랑을 쓴다.
-    **본문 바탕은 흰색으로 둔다** — 종이로 뽑을 때 남색을 깔면 잉크를 통째로 먹고 글자도 흐려진다.
+    **보고서 종이는 사이트 바탕(남색) 위에 놓인다**(2026-12-08 두 번째 요청: "헤더만 프로젝트
+    색이다"). 머리말·꼬리말이 남색 띠로 위아래를 잡고, 그 사이 본문도 항목 제목 띠 · 표 ·
+    인용 상자 · 사진 설명까지 모두 옅은 남색으로 깐다.
+
+    **글이 놓이는 바탕만은 흰색으로 둔다** — 종이로 뽑을 때 남색을 깔면 잉크를 통째로 먹고
+    글자도 흐려진다. 화면에서는 종이 둘레가 남색이라 사이트 안에 있는 것처럼 보인다.
 
     **print-color-adjust: exact 가 없으면 남색 띠가 인쇄에서 하얗게 빠진다**(브라우저가
     배경을 지우는 기본 동작). 띠와 강조 상자에만 걸어 둔다.
   */
   * { box-sizing: border-box; }
+  /*
+    바깥 바탕은 **사이트와 같은 남색**이고, 보고서는 그 위에 놓인 흰 종이다.
+    위 여백이 넉넉한 것은 **단추 줄이 화면 위에 떠 있기 때문**이다 — 좁게 두었더니 단추가
+    종이 위를 덮었다. 인쇄할 때는 단추가 사라지므로 아래 @media print 에서 되돌린다.
+  */
+  /*
+    **바탕을 화면에 고정(background-attachment: fixed)하지 않는다.** 길어진 보고서에서
+    고정 바탕은 화면 밖을 칠하지 않아 아래쪽이 회색으로 비었다(캡처로 확인). 아이폰 사파리도
+    이 값을 제대로 그리지 않는다. 대신 html 에 같은 색을 깔아 끝까지 남색이 이어지게 한다.
+  */
+  html { background: #1b3159; }
   body {
-    margin: 0; padding: 0; color: #1e293b; background: #fff;
+    margin: 0; padding: 64px 18px 44px; color: #1e293b;
+    background-color: #1b3159;
+    background-image: linear-gradient(160deg, #182b4d 0%, #1b3159 55%, #203766 100%);
+    background-repeat: no-repeat;
     font-family: "Malgun Gothic", "맑은 고딕", system-ui, -apple-system, sans-serif;
     font-size: 13px; line-height: 1.6; word-break: keep-all;
   }
-  /*
-    띠의 위 여백이 넉넉한 것은 **단추 줄이 화면 위에 떠 있기 때문**이다. 좁게 두었더니
-    오른쪽 "다녀온 날 / 작성한 날" 이 단추에 가렸다(실측). 인쇄할 때는 단추가 사라지므로
-    아래 @media print 에서 되돌린다.
-  */
+  .sheet {
+    max-width: 900px; margin: 0 auto; background: #fff; border-radius: 14px;
+    overflow: hidden; box-shadow: 0 18px 50px rgba(8, 16, 32, 0.38);
+  }
   .band {
-    padding: 56px 30px 20px;
+    padding: 26px 30px 20px;
     background: linear-gradient(120deg, #0b1424 0%, #142440 55%, #1b3159 100%);
     color: #f8fafc;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
@@ -143,17 +161,20 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
            white-space: nowrap; line-height: 1.75; }
   .stamp b { color: #f8fafc; font-weight: 600; }
   .page { padding: 18px 30px 30px; }
-  h2 { font-size: 12.5px; margin: 22px 0 8px; padding-bottom: 6px; color: #1b3159;
-       letter-spacing: 0.05em; border-bottom: 1px solid #d9e3f5;
-       display: flex; align-items: center; gap: 7px; }
-  h2::before { content: ""; width: 3px; height: 12px; border-radius: 2px;
-               background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
-               -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 7px 9px; border-bottom: 1px solid #e6ecf7; text-align: left;
+  /* 항목 제목은 줄이 아니라 **옅은 남색 띠**다 — 본문에도 사이트 색이 남게 한다 */
+  h2 { font-size: 12.5px; margin: 20px 0 9px; padding: 7px 11px; color: #1b3159;
+       letter-spacing: 0.05em; background: #e9f0fb; border-left: 3px solid #2563eb;
+       border-radius: 0 6px 6px 0;
+       -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  table { width: 100%; border-collapse: collapse;
+          border: 1px solid #dfe8f6; border-radius: 8px; overflow: hidden; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid #e6ecf7; text-align: left;
            vertical-align: top; }
-  th { width: 86px; color: #5b7099; font-weight: 500; }
-  tr.sum th, tr.sum td { background: #f2f6fd; border-bottom: none; color: #1b3159;
+  tr:last-child th, tr:last-child td { border-bottom: none; }
+  th { width: 90px; color: #35507d; font-weight: 500; background: #f4f8fe;
+       -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  tr.sum th, tr.sum td { background: #dbe7fa; border-bottom: none; color: #16294a;
+                         font-weight: 600;
                          -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .stars { font-size: 15px; letter-spacing: 1px; }
   .stars b { color: #f0a500; font-weight: 400; }
@@ -167,12 +188,16 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
   .shot { border: 1px solid #dde5f4; border-radius: 8px; overflow: hidden;
           break-inside: avoid; }
   .shot img { display: block; width: 100%; height: 150px; object-fit: cover; }
-  .shot figcaption { padding: 6px 9px; font-size: 11.5px; color: #45597d;
-                     background: #f6f9fe; border-top: 1px solid #e9eff9; }
+  .shot figcaption { padding: 6px 9px; font-size: 11.5px; color: #35507d;
+                     background: #eef4fd; border-top: 1px solid #dfe8f6;
+                     -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .empty { color: #9aa8c0; }
-  footer { margin: 0 30px; padding: 10px 0 30px; border-top: 1px solid #e6ecf7;
-           color: #93a3bd; font-size: 11px; display: flex;
-           justify-content: space-between; gap: 12px; }
+  /* 꼬리말도 남색 띠 — 머리말과 짝이 되어 종이 위아래를 잡는다 */
+  footer { margin: 18px 0 0; padding: 12px 30px;
+           background: linear-gradient(120deg, #142440 0%, #1b3159 100%);
+           color: rgba(226, 232, 240, 0.78); font-size: 11px; display: flex;
+           justify-content: space-between; gap: 12px;
+           -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .bar { position: fixed; right: 16px; top: 14px; display: flex; gap: 8px; }
   .bar button { font: inherit; font-size: 12.5px; padding: 7px 15px; cursor: pointer;
                 border-radius: 999px; border: 1px solid #cbd5e1; background: #fff;
@@ -182,22 +207,27 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
              box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3); }
   /* 좁은 화면(휴대폰)에서는 위아래로 세운다 — 머리말 오른쪽 날짜가 밀려 넘치기 때문 */
   @media (max-width: 560px) {
-    .band { padding: 52px 18px 16px; }
+    body { padding: 60px 10px 24px; }
+    .sheet { border-radius: 10px; }
+    .band { padding: 20px 18px 16px; }
     .band-in { flex-direction: column; align-items: flex-start; gap: 10px; }
     .stamp { text-align: left; }
-    .page { padding: 16px 18px 24px; }
-    footer { margin: 0 18px; flex-direction: column; gap: 4px; }
+    .page { padding: 16px 18px 22px; }
+    footer { padding: 11px 18px; flex-direction: column; gap: 4px; }
     .shots { grid-template-columns: 1fr; }
     .bar { right: 10px; top: 10px; }
   }
   /* 인쇄할 때는 단추를 빼고 여백을 종이에 맞춘다 */
   @media print {
     .bar { display: none; }
-    body { font-size: 11.5px; }
+    /* 종이 둘레의 남색은 인쇄하지 않는다 — 종이가 곧 바탕이다 */
+    html, body { background: #fff; }
+    body { font-size: 11.5px; padding: 0; }
+    .sheet { max-width: none; border-radius: 0; box-shadow: none; }
     /* 띠와 본문의 왼쪽 끝을 맞춘다 — 띠에만 안쪽 여백을 주면 제목이 본문보다 밀려 보인다 */
     .band { padding: 14px 16px 13px; }
-    .page { padding: 14px 16px 0; }
-    footer { margin: 0 16px; padding-bottom: 0; }
+    .page { padding: 14px 16px 10px; }
+    footer { margin: 10px 0 0; padding: 9px 16px; }
     .shot img { height: 125px; }
     @page { margin: 13mm; }
   }
@@ -208,6 +238,7 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
     <button type="button" onclick="window.close()">닫기</button>
   </div>
 
+  <div class="sheet">
   <header class="band">
     <div class="band-in">
       <div>
@@ -283,6 +314,7 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
     <span>sj-lab 부동산 실거래에서 뽑았습니다</span>
     <span>${esc(aptSeq)}</span>
   </footer>
+  </div>
 </body></html>`;
 
   win.document.open();
