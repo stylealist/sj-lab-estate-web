@@ -19,6 +19,14 @@ import KakaoLink from "./KakaoLink";
 import TargetForm from "./TargetForm";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
+import { openVisitReportBundle } from "./visitReport";
+
+/*
+  한 번에 묶는 단지 수 상한. 사진을 단지당 4장씩 담으므로 여덟 곳이면 32장이고, 받아서
+  글자로 바꾸는 데만 몇 초가 걸린다. 넘치면 **앞에서 여덟 곳**(화면에 보이는 순서)만 담고
+  그 사실을 화면에 적는다 — 조용히 자르면 왜 빠졌는지 알 길이 없다.
+*/
+const REPORT_MAX = 8;
 
 /**
  * <b>내 단지</b> — 관심 단지와 메모를 한 화면에 펼쳐 보는 곳(2026-11-25 사용자 요청).
@@ -65,6 +73,8 @@ function MyPage({
   // 임장 기록(2026-12-01 사용자 요청: "마이페이지에도 임장 탭이 있어서 나눠서 볼 수 있으면")
   const [reviews, setReviews] = useState([]);
   const [tab, setTab] = useState("favorite");
+  // 보고서를 만드는 동안(단지마다 기록을 받아 사진을 글자로 바꾸느라 시간이 걸린다)
+  const [reporting, setReporting] = useState(false);
 
   const loggedIn = isLoggedIn();
 
@@ -180,6 +190,62 @@ function MyPage({
       }),
     [reviews]
   );
+
+  /*
+    관심 단지에는 준공 연도 · 시군구가 담겨 오는데 **임장 기록 목록에는 없다**. 보고서
+    머리말에 쓰려고 같은 단지를 찾아 채운다 — 없으면 읍면동만 적힌다(호출을 더 늘리지 않는다).
+  */
+  const favMap = useMemo(() => {
+    const map = {};
+    favorites.forEach((row) => {
+      map[row.apt_seq] = row;
+    });
+    return map;
+  }, [favorites]);
+
+  /** 단지 키로 메모를 바로 찾는다 — 보고서에 함께 담는다. */
+  const noteMap = useMemo(() => {
+    const map = {};
+    notes.forEach((row) => {
+      if (row.note) map[row.apt_seq] = row.note;
+    });
+    return map;
+  }, [notes]);
+
+  /*
+    **임장 기록을 한 보고서로 묶는다**(2026-12-08 사용자 요청: "마이페이지에서 할 수
+    있도록"). 종전에는 지도 왼쪽 패널에서 관심 단지를 2~4개 **골라 비교 창을 띄운 뒤**에야
+    보고서를 뽑을 수 있어, 가는 길을 찾지 못했다.
+
+    **여기서는 고르게 하지 않는다** — "가 본 곳을 모아 본다" 는 이 탭의 목적이 곧 보고서에
+    담을 것과 같다. 고르는 단계를 넣으면 종전과 같은 문제가 되풀이된다.
+  */
+  const reportTargets = sortedReviews.slice(0, REPORT_MAX);
+  const makeReport = () => {
+    if (reporting || reportTargets.length === 0) return;
+    setReporting(true);
+    setError("");
+    openVisitReportBundle({
+      entries: reportTargets.map((row) => {
+        const fav = favMap[row.apt_seq] || {};
+        return {
+          aptSeq: row.apt_seq,
+          complex: {
+            aptNm: row.apt_nm || fav.apt_nm,
+            sggNm: row.sgg_nm || fav.sgg_nm,
+            umdNm: row.umd_nm || fav.umd_nm,
+            buildYear: fav.build_year,
+          },
+          note: noteMap[row.apt_seq] || "",
+        };
+      }),
+    })
+      .then((reason) => {
+        if (reason) setError(reason);
+      })
+      .catch((e) => setError((e && e.message) || "보고서를 만들지 못했습니다."))
+      .finally(() => setReporting(false));
+  };
 
   const drop = (aptSeq) => {
     removeFavorite(aptSeq)
@@ -372,7 +438,25 @@ function MyPage({
             <h2 style={sectionTitleStyle}>
               임장 기록 <span style={countStyle}>{reviews.length}</span>
             </h2>
-            <span style={hintStyle}>단지 상세의 📋 단추에서 남깁니다.</span>
+            {reviews.length > 0 ? (
+              <div style={controlRowStyle}>
+                <span style={hintStyle}>
+                  {reviews.length > REPORT_MAX
+                    ? `점수 높은 순으로 ${REPORT_MAX}곳까지 담습니다`
+                    : "가 본 곳을 한 장으로 묶습니다"}
+                </span>
+                <button
+                  type="button"
+                  style={reporting ? reportBusyStyle : reportStyle}
+                  onClick={makeReport}
+                  disabled={reporting}
+                >
+                  {reporting ? "만드는 중…" : `📄 보고서로 뽑기 (${reportTargets.length}곳)`}
+                </button>
+              </div>
+            ) : (
+              <span style={hintStyle}>단지 상세의 📋 단추에서 남깁니다.</span>
+            )}
           </div>
           {reviews.length === 0 ? (
             <div style={emptyStyle}>
@@ -854,7 +938,21 @@ const countStyle = {
   color: colors.accent,
 };
 
-const controlRowStyle = { display: "flex", gap: "0.3rem", flexWrap: "wrap" };
+const controlRowStyle = {
+  display: "flex",
+  gap: "0.3rem",
+  flexWrap: "wrap",
+  alignItems: "center",
+};
+
+const reportStyle = {
+  ...primaryButton,
+  fontSize: "0.76rem",
+  padding: "0.32rem 0.7rem",
+  whiteSpace: "nowrap",
+};
+
+const reportBusyStyle = { ...reportStyle, opacity: 0.6, cursor: "default" };
 
 const toggleStyle = { ...ghostButton, borderRadius: "999px", fontSize: "0.76rem" };
 

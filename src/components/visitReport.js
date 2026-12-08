@@ -1,4 +1,4 @@
-import { fetchReviewFileBlob } from "../api";
+import { fetchReview, fetchReviewFileBlob } from "../api";
 import { REVIEW_ITEMS } from "./VisitReview";
 
 /*
@@ -20,94 +20,15 @@ import { REVIEW_ITEMS } from "./VisitReview";
 */
 
 const MAX_PHOTOS = 8;
-
-/** HTML 에 그대로 넣을 수 없는 글자를 바꾼다. */
-function esc(value) {
-  if (value === null || value === undefined) return "";
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function stars(score) {
-  const n = Math.max(0, Math.min(5, Number(score) || 0));
-  // 채운 별과 빈 별을 따로 감싼다 — 한 덩어리면 색을 하나만 줄 수 있어
-  // 몇 개를 매겼는지가 한눈에 들어오지 않는다.
-  return "<b>" + "★".repeat(n) + "</b><i>" + "☆".repeat(5 - n) + "</i>";
-}
-
-function today() {
-  const d = new Date();
-  const p = (x) => String(x).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-/** 첨부 하나를 글자(data URL)로 바꾼다. 실패하면 건너뛴다. */
-function toDataUrl(aptSeq, fileId) {
-  return fetchReviewFileBlob(aptSeq, fileId)
-    .then(
-      (blob) =>
-        new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => resolve(null);
-          reader.readAsDataURL(blob);
-        })
-    )
-    .catch(() => null);
-}
+// 여러 단지를 묶을 때는 단지당 4장 — 네 단지면 사진만 32장이라 받는 데도 오래 걸리고
+// 글자로 바꾼 보고서가 수십 MB 가 된다.
+const MAX_PHOTOS_BUNDLE = 4;
 
 /**
- * 보고서를 새 창에 그리고 인쇄 창을 띄운다.
- *
- * @returns {Promise<string>} 빈 문자열이면 성공, 아니면 사용자에게 보여 줄 까닭
+ * 보고서 한 장의 **생김새**. 한 단지짜리와 여러 단지짜리가 같은 것을 쓴다 —
+ * 두 벌로 두면 한쪽만 고쳐져 색과 여백이 갈린다.
  */
-export async function openVisitReport({ aptSeq, complex, review, files, note }) {
-  /*
-    **창을 먼저 연다.** 사진을 받은 뒤에 열면 브라우저가 "사용자가 누른 것" 으로 보지 않아
-    팝업 차단에 걸립니다(받는 데 몇 백 ms 가 걸리기 때문).
-  */
-  const win = window.open("", "_blank");
-  if (!win) {
-    return "팝업이 막혀 있습니다. 이 사이트의 팝업을 허용해 주세요.";
-  }
-  win.document.write(
-    '<!doctype html><meta charset="utf-8"><title>임장 보고서</title>' +
-      '<body style="margin:0;padding:2.4rem 1.8rem;color:#f8fafc;' +
-      'font-family:system-ui,sans-serif;' +
-      'background:linear-gradient(160deg,#182b4d 0%,#1b3159 55%,#203766 100%)">' +
-      '<div style="font-size:.8rem;letter-spacing:.2em;color:#7cb0f5">임장 보고서</div>' +
-      '<div style="margin-top:.6rem;font-size:1.05rem">보고서를 만드는 중…</div></body>'
-  );
-  win.document.close();
-
-  const photos = (files || []).filter((f) => f.kind === "PHOTO").slice(0, MAX_PHOTOS);
-  const videoCount = (files || []).filter((f) => f.kind === "VIDEO").length;
-  const shots = [];
-  for (const f of photos) {
-    const url = await toDataUrl(aptSeq, f.file_id);
-    if (url) shots.push({ url, caption: f.caption || "" });
-  }
-
-  if (win.closed) return "";
-
-  const scored = REVIEW_ITEMS.filter((item) => Number(review && review[item.key]) > 0);
-  const average = scored.length
-    ? (scored.reduce((sum, item) => sum + Number(review[item.key]), 0) / scored.length).toFixed(1)
-    : null;
-
-  const address = [complex.sggNm, complex.umdNm, complex.jibun].filter(Boolean).join(" ");
-  const meta = [address, complex.buildYear ? `${complex.buildYear}년 준공` : ""]
-    .filter(Boolean)
-    .join(" · ");
-
-  const html = `<!doctype html>
-<html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>임장 보고서 · ${esc(complex.aptNm || aptSeq)}</title>
-<style>
+const STYLES = `
   /*
     **사이트와 같은 색 · 구성으로 맞춘 보고서**(2026-12-08 사용자 요청).
 
@@ -231,29 +152,97 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
     .shot img { height: 125px; }
     @page { margin: 13mm; }
   }
-</style></head>
-<body>
-  <div class="bar">
-    <button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>
-    <button type="button" onclick="window.close()">닫기</button>
-  </div>
+  /*
+    여러 단지를 한 보고서에 담을 때(2026-12-08). 표지에 단지를 **나란히** 세우고,
+    그 뒤에 단지마다 한 쪽씩 붙인다 — 화면의 비교 창이 그대로 종이로 나오는 꼴이다.
+  */
+  /*
+    **좁은 화면에서는 표지 표를 옆으로 민다.** 종이는 폭이 정해져 있지만 폰은 아니라,
+    단지 셋을 390px 에 욱여넣으면 **오른쪽 칸이 종이 밖으로 잘려 아예 보이지 않았다**
+    (종이가 넘치는 것을 숨기기 때문. 실측). 인쇄할 때는 미는 상자를 풀어 통째로 찍는다.
+  */
+  .cmp-wrap { overflow-x: auto; }
+  .cmp { width: 100%; border-collapse: collapse; border: 1px solid #dfe8f6;
+         border-radius: 8px; overflow: hidden; }
+  .cmp thead th, .cmp td { min-width: 104px; }
+  .cmp tbody th { min-width: 72px; }
+  .cmp th, .cmp td { padding: 7px 10px; border-bottom: 1px solid #e6ecf7;
+                     text-align: left; vertical-align: top; }
+  .cmp thead th { background: #dbe7fa; color: #16294a; font-weight: 600;
+                  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cmp thead th span { display: block; font-weight: 400; font-size: 11px; color: #41619b; }
+  .cmp tbody th { width: 86px; background: #f4f8fe; color: #35507d; font-weight: 500;
+                  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cmp tr:last-child th, .cmp tr:last-child td { border-bottom: none; }
+  /* 단지마다 **새 쪽에서** 시작한다 — 두 단지가 한 쪽에 걸치면 어디까지가 누구 것인지 흐려진다 */
+  .part { break-before: page; page-break-before: always; margin-top: 26px; }
+  .part.first { break-before: auto; page-break-before: auto; margin-top: 0; }
+  .who { margin: 0 0 12px; padding: 10px 13px; border-radius: 8px;
+         background: linear-gradient(120deg, #142440 0%, #1b3159 100%); color: #fff;
+         display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .who b { font-size: 15px; }
+  .who span { font-size: 11.5px; color: rgba(226, 232, 240, 0.78); white-space: nowrap; }
+  @media (max-width: 560px) {
+    .who { flex-direction: column; gap: 3px; }
+    .who span { white-space: normal; }
+  }
+  @media print {
+    .cmp-wrap { overflow: visible; }
+    .cmp thead th, .cmp td, .cmp tbody th { min-width: 0; }
+  }
+`;
 
-  <div class="sheet">
-  <header class="band">
-    <div class="band-in">
-      <div>
-        <div class="kicker">sj-lab 부동산 실거래 · 임장 보고서</div>
-        <h1>${esc(complex.aptNm || aptSeq)}</h1>
-        <div class="meta">${esc(meta || "주소 정보 없음")}</div>
-      </div>
-      <div class="stamp">
-        다녀온 날 <b>${esc((review && review.visit_date) || "-")}</b><br>
-        작성한 날 <b>${esc(today())}</b>
-      </div>
-    </div>
-  </header>
+/** HTML 에 그대로 넣을 수 없는 글자를 바꾼다. */
+function esc(value) {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
-  <main class="page">
+function stars(score) {
+  const n = Math.max(0, Math.min(5, Number(score) || 0));
+  // 채운 별과 빈 별을 따로 감싼다 — 한 덩어리면 색을 하나만 줄 수 있어
+  // 몇 개를 매겼는지가 한눈에 들어오지 않는다.
+  return "<b>" + "★".repeat(n) + "</b><i>" + "☆".repeat(5 - n) + "</i>";
+}
+
+function today() {
+  const d = new Date();
+  const p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 첨부 하나를 글자(data URL)로 바꾼다. 실패하면 건너뛴다. */
+function toDataUrl(aptSeq, fileId) {
+  return fetchReviewFileBlob(aptSeq, fileId)
+    .then(
+      (blob) =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        })
+    )
+    .catch(() => null);
+}
+
+/**
+ * 한 단지의 본문 — 점수 · 한 줄평 · 메모 · 사진.
+ *
+ * <p>한 단지짜리와 여러 단지짜리 보고서가 **같은 것을 쓴다**. 두 벌로 두면 항목을 더할 때
+ * 한쪽만 고쳐진다.
+ */
+function blocks({ review, note, shots, videoCount, photoTotal, cap }) {
+  const scored = REVIEW_ITEMS.filter((item) => Number(review && review[item.key]) > 0);
+  const average = scored.length
+    ? (scored.reduce((sum, item) => sum + Number(review[item.key]), 0) / scored.length).toFixed(1)
+    : null;
+  return `
   <h2>직접 보고 매긴 점수</h2>
   <table>
     ${
@@ -278,20 +267,16 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
       : '<p class="empty">적어 둔 한 줄평이 없습니다.</p>'
   }
 
-  ${
-    note
-      ? `<h2>메모</h2><p class="quote">${esc(note)}</p>`
-      : ""
-  }
+  ${note ? `<h2>메모</h2><p class="quote">${esc(note)}</p>` : ""}
 
   <h2>사진${shots.length ? ` · ${shots.length}장` : ""}</h2>
   ${
     shots.length
       ? `<div class="shots">${shots
           .map(
-            (s) =>
-              `<figure class="shot" style="margin:0"><img src="${s.url}" alt="">` +
-              (s.caption ? `<figcaption>${esc(s.caption)}</figcaption>` : "") +
+            (shot) =>
+              `<figure class="shot" style="margin:0"><img src="${shot.url}" alt="">` +
+              (shot.caption ? `<figcaption>${esc(shot.caption)}</figcaption>` : "") +
               "</figure>"
           )
           .join("")}</div>`
@@ -303,11 +288,100 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
       : ""
   }
   ${
-    (files || []).filter((f) => f.kind === "PHOTO").length > MAX_PHOTOS
-      ? `<p class="empty" style="margin-top:8px">사진이 많아 ${MAX_PHOTOS}장까지만 담았습니다.</p>`
+    photoTotal > cap
+      ? `<p class="empty" style="margin-top:8px">사진이 많아 ${cap}장까지만 담았습니다.</p>`
       : ""
+  }`;
+}
+
+/** 첨부 목록에서 사진을 글자로 바꿔 담는다. 동영상은 개수만 센다. */
+async function loadShots(aptSeq, files, cap) {
+  const photos = (files || []).filter((f) => f.kind === "PHOTO");
+  const shots = [];
+  for (const file of photos.slice(0, cap)) {
+    const url = await toDataUrl(aptSeq, file.file_id);
+    if (url) shots.push({ url, caption: file.caption || "" });
+  }
+  return {
+    shots,
+    videoCount: (files || []).filter((f) => f.kind === "VIDEO").length,
+    photoTotal: photos.length,
+  };
+}
+
+/** 머리말에 적을 "강남구 대치동 316 · 1979년 준공". */
+function metaOf(complex) {
+  const address = [complex.sggNm, complex.umdNm, complex.jibun].filter(Boolean).join(" ");
+  return [address, complex.buildYear ? `${complex.buildYear}년 준공` : ""]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** 창을 먼저 열고 "만드는 중" 을 띄운다. 막혔으면 null. */
+function openBlank(title) {
+  const win = window.open("", "_blank");
+  if (!win) return null;
+  win.document.write(
+    '<!doctype html><meta charset="utf-8"><title>' + title + '</title>' +
+      '<body style="margin:0;padding:2.4rem 1.8rem;color:#f8fafc;' +
+      'font-family:system-ui,sans-serif;' +
+      'background:linear-gradient(160deg,#182b4d 0%,#1b3159 55%,#203766 100%)">' +
+      '<div style="font-size:.8rem;letter-spacing:.2em;color:#7cb0f5">' + title + '</div>' +
+      '<div style="margin-top:.6rem;font-size:1.05rem">보고서를 만드는 중…</div></body>'
+  );
+  win.document.close();
+  return win;
+}
+
+/**
+ * 보고서를 새 창에 그리고 인쇄 창을 띄운다.
+ *
+ * @returns {Promise<string>} 빈 문자열이면 성공, 아니면 사용자에게 보여 줄 까닭
+ */
+export async function openVisitReport({ aptSeq, complex, review, files, note }) {
+  /*
+    **창을 먼저 연다.** 사진을 받은 뒤에 열면 브라우저가 "사용자가 누른 것" 으로 보지 않아
+    팝업 차단에 걸립니다(받는 데 몇 백 ms 가 걸리기 때문).
+  */
+  const win = openBlank("임장 보고서");
+  if (!win) {
+    return "팝업이 막혀 있습니다. 이 사이트의 팝업을 허용해 주세요.";
   }
 
+  const { shots, videoCount, photoTotal } = await loadShots(aptSeq, files, MAX_PHOTOS);
+  if (win.closed) return "";
+
+  const meta = metaOf(complex);
+
+  const html = `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>임장 보고서 · ${esc(complex.aptNm || aptSeq)}</title>
+<style>
+${STYLES}</style></head>
+<body>
+  <div class="bar">
+    <button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>
+    <button type="button" onclick="window.close()">닫기</button>
+  </div>
+
+  <div class="sheet">
+  <header class="band">
+    <div class="band-in">
+      <div>
+        <div class="kicker">sj-lab 부동산 실거래 · 임장 보고서</div>
+        <h1>${esc(complex.aptNm || aptSeq)}</h1>
+        <div class="meta">${esc(meta || "주소 정보 없음")}</div>
+      </div>
+      <div class="stamp">
+        다녀온 날 <b>${esc((review && review.visit_date) || "-")}</b><br>
+        작성한 날 <b>${esc(today())}</b>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+  ${blocks({ review, note, shots, videoCount, photoTotal, cap: MAX_PHOTOS })}
   </main>
 
   <footer>
@@ -317,6 +391,195 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
   </div>
 </body></html>`;
 
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  return "";
+}
+
+/**
+ * 여러 단지를 **한 보고서**로 뽑는다(2026-12-08 사용자 요청).
+ *
+ * <p>발품은 하루에 서너 곳을 돌지만 보고서는 한 단지만 나왔다 — "오늘 본 곳" 을 한 장으로
+ * 묶지 못하면 결국 사람이 여러 장을 들고 견줘야 한다.
+ *
+ * <p><b>새 API 를 만들지 않았다.</b> 단지마다 이미 있는 임장 기록 조회
+ * (`GET /member/reviews/{aptSeq}`)를 부르면 점수와 첨부 목록이 함께 온다.
+ *
+ * <p><b>표지에 단지를 나란히 세운다.</b> 화면의 비교 창과 같은 모양이라, 쪽을 넘기지 않고도
+ * 어디가 나았는지 먼저 보인다. 그 뒤에 단지마다 한 쪽씩 붙는다.
+ *
+ * <p><b>사진은 단지당 4장까지다.</b> 한 단지짜리(8장)보다 적다 — 네 단지면 사진만 32장이라
+ * 받는 데도 오래 걸리고 글자로 바꾼 보고서가 수십 MB 가 된다.
+ *
+ * @returns {Promise<string>} 빈 문자열이면 성공, 아니면 사용자에게 보여 줄 까닭
+ */
+export async function openVisitReportBundle({ entries }) {
+  const list = (entries || []).filter((entry) => entry && entry.aptSeq);
+  if (list.length === 0) return "담을 단지가 없습니다.";
+
+  const win = openBlank("임장 보고서");
+  if (!win) return "팝업이 막혀 있습니다. 이 사이트의 팝업을 허용해 주세요.";
+
+  const parts = [];
+  for (const entry of list) {
+    /*
+      **한 단지를 못 받아도 나머지는 담는다.** 보고서가 통째로 날아가는 것보다
+      "이 단지는 기록을 불러오지 못했습니다" 가 낫다.
+    */
+    let data = null;
+    try {
+      data = await fetchReview(entry.aptSeq);
+    } catch (e) {
+      data = null;
+    }
+    const review = data && data.saved ? data : null;
+    const media = await loadShots(entry.aptSeq, (data && data.files) || [], MAX_PHOTOS_BUNDLE);
+    parts.push({ entry, review, ...media });
+    if (win.closed) return "";
+  }
+
+  const avgOf = (review) => {
+    const scored = REVIEW_ITEMS.filter((item) => Number(review && review[item.key]) > 0);
+    if (scored.length === 0) return null;
+    return scored.reduce((sum, item) => sum + Number(review[item.key]), 0) / scored.length;
+  };
+  const averages = parts.map((part) => avgOf(part.review));
+  // 가장 높은 평균을 표시한다 — 한 곳만 매겼으면 견줄 것이 없어 표시하지 않는다(비교 창과 같은 규칙)
+  const valid = averages.filter((v) => v != null);
+  const bestAvg = valid.length >= 2 ? Math.max(...valid) : null;
+
+  /** 표지의 한 줄. 아무도 매기지 않은 항목은 줄을 그리지 않는다. */
+  const row = (label, render) =>
+    `<tr><th>${esc(label)}</th>${parts
+      .map((part, i) => `<td>${render(part, i)}</td>`)
+      .join("")}</tr>`;
+
+  // 한 곳뿐이면 표지를 그리지 않는다 — 칸이 하나인 비교 표는 견줄 것이 없다
+  const cover = parts.length < 2 ? "" : `
+  <h2>한눈에 견주기</h2>
+  <div class="cmp-wrap">
+  <table class="cmp">
+    <thead><tr><th>항목</th>${parts
+      .map(
+        (part) =>
+          `<th>${esc(part.entry.complex.aptNm || part.entry.aptSeq)}` +
+          (part.entry.complex.umdNm ? `<span>${esc(part.entry.complex.umdNm)}</span>` : "") +
+          "</th>"
+      )
+      .join("")}</tr></thead>
+    <tbody>
+      ${row("평균", (part, i) =>
+        averages[i] == null
+          ? '<span class="empty">-</span>'
+          : `<span class="avg">${averages[i].toFixed(1)}점</span>` +
+            (bestAvg != null && averages[i] === bestAvg ? " 👍" : "")
+      )}
+      ${REVIEW_ITEMS.filter((item) =>
+        parts.some((part) => Number(part.review && part.review[item.key]) > 0)
+      )
+        .map((item) =>
+          row(item.label, (part) => {
+            const v = Number(part.review && part.review[item.key]) || 0;
+            return v > 0
+              ? `<span class="stars">${stars(v)}</span>`
+              : '<span class="empty">-</span>';
+          })
+        )
+        .join("")}
+      ${row("다녀온 날", (part) =>
+        part.review && part.review.visit_date
+          ? esc(part.review.visit_date)
+          : '<span class="empty">-</span>'
+      )}
+      ${row("한 줄평", (part) =>
+        part.review && part.review.remark
+          ? esc(part.review.remark)
+          : '<span class="empty">-</span>'
+      )}
+    </tbody>
+  </table>
+  </div>
+  <p class="empty" style="margin-top:8px">👍 는 그 줄에서 평균이 가장 높은 단지입니다.</p>`;
+
+  const sections = parts
+    .map(
+      (part, i) => `
+  <section class="part${i === 0 ? " first" : ""}">
+    <div class="who">
+      <b>${esc(part.entry.complex.aptNm || part.entry.aptSeq)}</b>
+      <span>${esc(metaOf(part.entry.complex) || "주소 정보 없음")}</span>
+    </div>
+    ${
+      part.review || part.shots.length
+        ? blocks({
+            review: part.review,
+            note: part.entry.note,
+            shots: part.shots,
+            videoCount: part.videoCount,
+            photoTotal: part.photoTotal,
+            cap: MAX_PHOTOS_BUNDLE,
+          })
+        : '<p class="empty">아직 남긴 임장 기록이 없습니다.</p>' +
+          (part.entry.note ? `<h2>메모</h2><p class="quote">${esc(part.entry.note)}</p>` : "")
+    }
+  </section>`
+    )
+    .join("");
+
+  const visited = parts
+    .map((part) => part.review && part.review.visit_date)
+    .filter(Boolean)
+    .sort();
+  const span =
+    visited.length === 0
+      ? "-"
+      : visited[0] === visited[visited.length - 1]
+      ? visited[0]
+      : `${visited[0]} ~ ${visited[visited.length - 1]}`;
+
+  const html = `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>임장 보고서 · ${parts.length}개 단지</title>
+<style>
+${STYLES}</style></head>
+<body>
+  <div class="bar">
+    <button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>
+    <button type="button" onclick="window.close()">닫기</button>
+  </div>
+
+  <div class="sheet">
+  <header class="band">
+    <div class="band-in">
+      <div>
+        <div class="kicker">sj-lab 부동산 실거래 · 임장 보고서</div>
+        <h1>${parts.length}개 단지</h1>
+        <div class="meta">${parts
+          .map((part) => esc(part.entry.complex.aptNm || part.entry.aptSeq))
+          .join(" · ")}</div>
+      </div>
+      <div class="stamp">
+        다녀온 날 <b>${esc(span)}</b><br>
+        작성한 날 <b>${esc(today())}</b>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+  ${cover}
+  ${sections}
+  </main>
+
+  <footer>
+    <span>sj-lab 부동산 실거래에서 뽑았습니다</span>
+    <span>${parts.length}개 단지</span>
+  </footer>
+  </div>
+</body></html>`;
+
+  if (win.closed) return "";
   win.document.open();
   win.document.write(html);
   win.document.close();

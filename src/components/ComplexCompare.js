@@ -7,8 +7,9 @@ import {
   formatManwonShort,
   formatYmLong,
 } from "../api";
-import { colors, ghostButton, hint } from "../theme";
+import { colors, ghostButton, hint, primaryButton } from "../theme";
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
+import { openVisitReportBundle } from "./visitReport";
 
 /**
  * 단지 비교 — 관심 단지 2~4개를 <b>나란히</b> 놓고 본다.
@@ -27,6 +28,8 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   const [details, setDetails] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // 보고서를 만드는 동안(단지마다 기록을 받아 사진을 글자로 바꾸느라 시간이 걸린다)
+  const [reporting, setReporting] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -115,6 +118,34 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   );
 
   /*
+    보고서는 **보고 있는 순서 그대로** 뽑는다. 단지별 임장 기록(점수 · 첨부)은 여기서 들고
+    있지 않으므로 보고서 쪽이 단지마다 한 번씩 받아 온다 — **새 API 는 만들지 않았다.**
+  */
+  const makeReport = () => {
+    if (reporting) return;
+    setReporting(true);
+    setError("");
+    openVisitReportBundle({
+      entries: rows.map((row) => ({
+        aptSeq: row.item.apt_seq,
+        complex: {
+          aptNm: row.item.apt_nm,
+          sggNm: (row.detail && row.detail.sgg_nm) || row.item.sgg_nm,
+          umdNm: row.item.umd_nm || (row.detail && row.detail.umd_nm),
+          jibun: row.detail && row.detail.jibun,
+          buildYear: row.detail && row.detail.build_year,
+        },
+        note: row.note,
+      })),
+    })
+      .then((reason) => {
+        if (reason) setError(reason);
+      })
+      .catch((e) => setError((e && e.message) || "보고서를 만들지 못했습니다."))
+      .finally(() => setReporting(false));
+  };
+
+  /*
     **화면 한가운데에 띄우려면 `document.body` 로 내보내야 한다**(2026-12-01).
     왼쪽 패널은 접고 펴는 데 `transform` 을 쓰는데, transform 이 걸린 요소는
     **그 안의 `position: fixed` 를 가두는 기준**이 된다(CSS 규격). 그래서 이 창이
@@ -132,9 +163,23 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
               {loading ? " · 불러오는 중…" : ""}
             </div>
           </div>
-          <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
-            ✕
-          </button>
+          <div style={headButtonsStyle}>
+            {/*
+              **보고 있는 그대로 종이로 뽑는다**(2026-12-08). 여기서 견준 것을 그대로 들고
+              나가려면 화면을 다시 띄우거나 단지마다 보고서를 한 장씩 뽑아야 했다.
+            */}
+            <button
+              type="button"
+              style={reporting ? reportBusyStyle : reportStyle}
+              onClick={makeReport}
+              disabled={reporting}
+            >
+              {reporting ? "만드는 중…" : "보고서로 뽑기"}
+            </button>
+            <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
+              ✕
+            </button>
+          </div>
         </div>
 
         {error && <div style={errorStyle}>{error}</div>}
@@ -352,6 +397,22 @@ const headStyle = {
 
 const titleStyle = { fontSize: "1rem", fontWeight: 700, color: colors.text };
 const subStyle = { marginTop: "0.15rem", fontSize: "0.76rem", color: colors.textFaint };
+
+const headButtonsStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.4rem",
+  flexShrink: 0,
+};
+
+const reportStyle = {
+  ...primaryButton,
+  fontSize: "0.76rem",
+  padding: "0.32rem 0.7rem",
+  whiteSpace: "nowrap",
+};
+
+const reportBusyStyle = { ...reportStyle, opacity: 0.6, cursor: "default" };
 
 const closeStyle = {
   ...ghostButton,
