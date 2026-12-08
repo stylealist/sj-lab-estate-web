@@ -13,7 +13,7 @@ import {
   removeFavorite,
 } from "../api";
 import ComplexCompare from "./ComplexCompare";
-import { chip, chipOn, colors, ghostButton, hint, primaryButton } from "../theme";
+import { checkbox, chip, chipOn, colors, ghostButton, hint, primaryButton } from "../theme";
 import useIsPhone from "../useIsPhone";
 
 /**
@@ -187,7 +187,7 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
                         type="checkbox"
                         checked={on}
                         onChange={() => togglePick(row.apt_seq)}
-                        style={checkStyle(on, isPhone)}
+                        style={checkbox(on, isPhone)}
                         title={on ? "비교에서 빼기" : "비교할 단지로 고르기"}
                         aria-label={`${row.apt_nm || row.apt_seq} 비교 대상으로 선택`}
                       />
@@ -570,46 +570,6 @@ const itemStyle = {
 
 // 비교 대상으로 고른 항목만 테두리를 밝힌다 — 바탕색까지 바꾸면 목록이 알록달록해진다.
 const itemOnStyle = { ...itemStyle, border: `1px solid ${colors.lineStrong}`, background: colors.raisedHover };
-
-/*
-  **체크칸은 브라우저 기본 모양을 쓰지 않는다**(2026-12-08 사용자 지적: "사이트랑 안 어울린다").
-  기본 체크박스는 **흰 바탕 + 운영체제 색**이라 남색 패널 위에서 네모난 흰 점처럼 떠 보였고,
-  `accentColor` 만 바꿔도 켰을 때 색만 바뀌고 끈 모양은 그대로 하얗다.
-
-  `appearance: none` 으로 지우고 패널과 같은 토큰으로 다시 그린다 — 끈 것은 **한 단 들어간
-  빈 칸**(바탕보다 어둡게), 켠 것은 강조색으로 채운다. 체크 표시는 **SVG 를 바탕 그림으로**
-  넣는다(인라인 스타일에는 `::after` 를 적을 자리가 없다).
-
-  휴대폰에서는 20px 짜리가 손가락으로 누르기에 작아 **24px** 로 키운다.
-*/
-const CHECK_MARK =
-  "url(\"data:image/svg+xml;charset=utf-8," +
-  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>" +
-  "<path d='M3.6 8.3l2.9 2.9 5.9-6.6' fill='none' stroke='%23ffffff' stroke-width='2.2'" +
-  " stroke-linecap='round' stroke-linejoin='round'/></svg>\")";
-
-function checkStyle(on, isPhone) {
-  const size = isPhone ? 24 : 20;
-  return {
-    appearance: "none",
-    WebkitAppearance: "none",
-    boxSizing: "border-box",
-    flexShrink: 0,
-    width: `${size}px`,
-    height: `${size}px`,
-    margin: 0,
-    borderRadius: "7px",
-    cursor: "pointer",
-    transition: "background-color .12s ease, border-color .12s ease, box-shadow .12s ease",
-    border: `1px solid ${on ? colors.accentDeep : colors.lineStrong}`,
-    backgroundColor: on ? colors.accentSolid : "rgba(11, 20, 36, 0.32)",
-    backgroundImage: on ? CHECK_MARK : "none",
-    backgroundRepeat: "no-repeat",
-    backgroundPosition: "center",
-    backgroundSize: `${Math.round(size * 0.68)}px`,
-    boxShadow: on ? "0 0 0 3px rgba(37, 99, 235, 0.22)" : "none",
-  };
-}
 
 const itemMainStyle = {
   flex: 1,

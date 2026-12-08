@@ -195,3 +195,40 @@ export const hint = {
   lineHeight: 1.6,
   color: colors.textFaint,
 };
+
+/*
+  **체크칸**(비교할 단지 고르기 등). 브라우저 기본 체크박스는 **흰 바탕 + 운영체제 색**이라
+  남색 화면 위에서 네모난 흰 점처럼 뜬다 — `accentColor` 만 바꾸면 **켠 모양만** 바뀌고 끈
+  모양은 그대로 하얗다. 그래서 `appearance: none` 으로 지우고 여기서 다시 그린다.
+
+  체크 표시는 **SVG 를 바탕 그림으로** 넣는다(인라인 스타일에는 `::after` 를 적을 자리가 없다).
+  `big` 은 휴대폰·카드처럼 손가락으로 누르는 자리(24px)다.
+*/
+const CHECK_MARK =
+  "url(\"data:image/svg+xml;charset=utf-8," +
+  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>" +
+  "<path d='M3.6 8.3l2.9 2.9 5.9-6.6' fill='none' stroke='%23ffffff' stroke-width='2.2'" +
+  " stroke-linecap='round' stroke-linejoin='round'/></svg>\")";
+
+export function checkbox(on, big) {
+  const size = big ? 24 : 20;
+  return {
+    appearance: "none",
+    WebkitAppearance: "none",
+    boxSizing: "border-box",
+    flexShrink: 0,
+    width: `${size}px`,
+    height: `${size}px`,
+    margin: 0,
+    borderRadius: "7px",
+    cursor: "pointer",
+    transition: "background-color .12s ease, border-color .12s ease, box-shadow .12s ease",
+    border: `1px solid ${on ? colors.accentDeep : colors.lineStrong}`,
+    backgroundColor: on ? colors.accentSolid : "rgba(11, 20, 36, 0.32)",
+    backgroundImage: on ? CHECK_MARK : "none",
+    backgroundRepeat: "no-repeat",
+    backgroundPosition: "center",
+    backgroundSize: `${Math.round(size * 0.68)}px`,
+    boxShadow: on ? "0 0 0 3px rgba(37, 99, 235, 0.22)" : "none",
+  };
+}

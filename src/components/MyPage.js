@@ -14,19 +14,19 @@ import {
   saveFavoriteTarget,
   saveNote,
 } from "../api";
-import { card, colors, ghostButton, hint, label as labelStyle, primaryButton } from "../theme";
+import { card, checkbox, colors, ghostButton, hint, label as labelStyle, primaryButton } from "../theme";
+import ComplexCompare from "./ComplexCompare";
 import KakaoLink from "./KakaoLink";
 import TargetForm from "./TargetForm";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
-import { openVisitReportBundle } from "./visitReport";
 
 /*
-  한 번에 묶는 단지 수 상한. 사진을 단지당 4장씩 담으므로 여덟 곳이면 32장이고, 받아서
-  글자로 바꾸는 데만 몇 초가 걸린다. 넘치면 **앞에서 여덟 곳**(화면에 보이는 순서)만 담고
-  그 사실을 화면에 적는다 — 조용히 자르면 왜 빠졌는지 알 길이 없다.
+  **비교는 2~4개**다(왼쪽 패널과 같은 값). 하나는 비교가 아니고, 다섯 개부터는 가로로 다
+  들어오지 않는다 — 비교 창이 같은 규칙으로 그려진다.
 */
-const REPORT_MAX = 8;
+const COMPARE_MIN = 2;
+const COMPARE_MAX = 4;
 
 /**
  * <b>내 단지</b> — 관심 단지와 메모를 한 화면에 펼쳐 보는 곳(2026-11-25 사용자 요청).
@@ -73,8 +73,9 @@ function MyPage({
   // 임장 기록(2026-12-01 사용자 요청: "마이페이지에도 임장 탭이 있어서 나눠서 볼 수 있으면")
   const [reviews, setReviews] = useState([]);
   const [tab, setTab] = useState("favorite");
-  // 보고서를 만드는 동안(단지마다 기록을 받아 사진을 글자로 바꾸느라 시간이 걸린다)
-  const [reporting, setReporting] = useState(false);
+  // 나란히 비교할 단지(관심 단지 카드에서 고른다) — 2~4개
+  const [picked, setPicked] = useState([]);
+  const [comparing, setComparing] = useState(false);
 
   const loggedIn = isLoggedIn();
 
@@ -191,10 +192,7 @@ function MyPage({
     [reviews]
   );
 
-  /*
-    관심 단지에는 준공 연도 · 시군구가 담겨 오는데 **임장 기록 목록에는 없다**. 보고서
-    머리말에 쓰려고 같은 단지를 찾아 채운다 — 없으면 읍면동만 적힌다(호출을 더 늘리지 않는다).
-  */
+  /** 단지 키로 관심 단지 줄을 바로 찾는다 — 비교 창에 넘길 단지를 고른 순서대로 꺼낸다. */
   const favMap = useMemo(() => {
     const map = {};
     favorites.forEach((row) => {
@@ -203,7 +201,7 @@ function MyPage({
     return map;
   }, [favorites]);
 
-  /** 단지 키로 메모를 바로 찾는다 — 보고서에 함께 담는다. */
+  /** 단지 키로 메모를 바로 찾는다 — 비교 창이 "내 메모" 줄에 적는다. */
   const noteMap = useMemo(() => {
     const map = {};
     notes.forEach((row) => {
@@ -212,45 +210,41 @@ function MyPage({
     return map;
   }, [notes]);
 
-  /*
-    **임장 기록을 한 보고서로 묶는다**(2026-12-08 사용자 요청: "마이페이지에서 할 수
-    있도록"). 종전에는 지도 왼쪽 패널에서 관심 단지를 2~4개 **골라 비교 창을 띄운 뒤**에야
-    보고서를 뽑을 수 있어, 가는 길을 찾지 못했다.
+  /** 단지 키로 임장 기록을 바로 찾는다 — 비교 창이 가격 옆에 내 점수를 세운다. */
+  const reviewMap = useMemo(() => {
+    const map = {};
+    reviews.forEach((row) => {
+      if (row && row.apt_seq) map[row.apt_seq] = row;
+    });
+    return map;
+  }, [reviews]);
 
-    **여기서는 고르게 하지 않는다** — "가 본 곳을 모아 본다" 는 이 탭의 목적이 곧 보고서에
-    담을 것과 같다. 고르는 단계를 넣으면 종전과 같은 문제가 되풀이된다.
+  /*
+    **비교할 단지 고르기**(2026-12-08 사용자 요청: "마이페이지에서도 비교 버튼"). 종전에는
+    지도 왼쪽 패널에서만 고를 수 있었다.
+
+    **여기서는 고르는 단계를 둔다** — 보고서와 달리 비교는 "전부" 를 담을 수 없다(넷까지다).
+    대신 고른 개수와 단추를 **화면 아래에 띄워** 어디까지 내려가도 보이게 한다.
   */
-  const reportTargets = sortedReviews.slice(0, REPORT_MAX);
-  const makeReport = () => {
-    if (reporting || reportTargets.length === 0) return;
-    setReporting(true);
-    setError("");
-    openVisitReportBundle({
-      entries: reportTargets.map((row) => {
-        const fav = favMap[row.apt_seq] || {};
-        return {
-          aptSeq: row.apt_seq,
-          complex: {
-            aptNm: row.apt_nm || fav.apt_nm,
-            sggNm: row.sgg_nm || fav.sgg_nm,
-            umdNm: row.umd_nm || fav.umd_nm,
-            buildYear: fav.build_year,
-          },
-          note: noteMap[row.apt_seq] || "",
-        };
-      }),
-    })
-      .then((reason) => {
-        if (reason) setError(reason);
-      })
-      .catch((e) => setError((e && e.message) || "보고서를 만들지 못했습니다."))
-      .finally(() => setReporting(false));
+  const togglePick = (aptSeq) => {
+    setPicked((prev) => {
+      if (prev.indexOf(aptSeq) !== -1) return prev.filter((key) => key !== aptSeq);
+      if (prev.length >= COMPARE_MAX) return prev;
+      return prev.concat(aptSeq);
+    });
   };
+
+  /** 고른 순서대로 — 비교 창의 칸 순서가 고른 순서와 같아야 헷갈리지 않는다. */
+  const comparePicked = useMemo(
+    () => picked.map((key) => favMap[key]).filter(Boolean),
+    [picked, favMap]
+  );
 
   const drop = (aptSeq) => {
     removeFavorite(aptSeq)
       .then(() => {
         setFavorites((prev) => prev.filter((row) => row.apt_seq !== aptSeq));
+        setPicked((prev) => prev.filter((key) => key !== aptSeq));
         if (onChanged) onChanged();
       })
       .catch((e) => setError(e.message || "빼지 못했습니다."));
@@ -370,6 +364,10 @@ function MyPage({
           <h2 style={sectionTitleStyle}>
             관심 단지 <span style={countStyle}>{favorites.length}</span>
           </h2>
+          {/* 고르는 칸이 카드에 있다는 것을 한 줄로 알린다 — 고르기 시작하면 치운다 */}
+          {favorites.length >= COMPARE_MIN && picked.length === 0 && (
+            <span style={hintStyle}>카드 왼쪽 네모로 2~4곳을 고르면 나란히 비교합니다</span>
+          )}
           {favorites.length > 0 && (
             <div style={controlRowStyle}>
               <button
@@ -417,6 +415,9 @@ function MyPage({
               <FavoriteCard
                 key={row.apt_seq}
                 row={row}
+                picked={picked.indexOf(row.apt_seq) !== -1}
+                pickFull={picked.length >= COMPARE_MAX}
+                onTogglePick={() => togglePick(row.apt_seq)}
                 onOpen={() => onSelectComplex(row)}
                 onDrop={() => drop(row.apt_seq)}
                 onDropTarget={row.target_amount ? () => dropTarget(row.apt_seq) : null}
@@ -438,25 +439,7 @@ function MyPage({
             <h2 style={sectionTitleStyle}>
               임장 기록 <span style={countStyle}>{reviews.length}</span>
             </h2>
-            {reviews.length > 0 ? (
-              <div style={controlRowStyle}>
-                <span style={hintStyle}>
-                  {reviews.length > REPORT_MAX
-                    ? `점수 높은 순으로 ${REPORT_MAX}곳까지 담습니다`
-                    : "가 본 곳을 한 장으로 묶습니다"}
-                </span>
-                <button
-                  type="button"
-                  style={reporting ? reportBusyStyle : reportStyle}
-                  onClick={makeReport}
-                  disabled={reporting}
-                >
-                  {reporting ? "만드는 중…" : `📄 보고서로 뽑기 (${reportTargets.length}곳)`}
-                </button>
-              </div>
-            ) : (
-              <span style={hintStyle}>단지 상세의 📋 단추에서 남깁니다.</span>
-            )}
+            <span style={hintStyle}>단지 상세의 📋 단추에서 남깁니다.</span>
           </div>
           {reviews.length === 0 ? (
             <div style={emptyStyle}>
@@ -528,6 +511,43 @@ function MyPage({
             ))}
           </div>
         </section>
+      )}
+
+      {/*
+        **고른 단지와 비교 단추는 화면 아래에 띄운다**(2026-12-08). 이 화면은 카드가 수십 개라
+        위쪽 머리말에 두면 **아래로 내려가며 고르는 동안 사라진다** — 왼쪽 패널에서 같은 이유로
+        아래로 옮겼다. 하나라도 고르면 나타나고, 지우면 사라진다.
+      */}
+      {tab === "favorite" && picked.length > 0 && (
+        <div style={pickBarStyle}>
+          <span style={pickCountStyle}>{picked.length}개 선택</span>
+          <button type="button" style={pickClearStyle} onClick={() => setPicked([])}>
+            지우기
+          </button>
+          <button
+            type="button"
+            style={picked.length >= COMPARE_MIN ? compareOnStyle : compareOffStyle}
+            disabled={picked.length < COMPARE_MIN}
+            onClick={() => setComparing(true)}
+            title={
+              picked.length >= COMPARE_MIN
+                ? `${picked.length}개를 나란히 놓고 봅니다`
+                : "2개 이상 고르면 눌립니다"
+            }
+          >
+            비교
+          </button>
+        </div>
+      )}
+
+      {comparing && comparePicked.length >= COMPARE_MIN && (
+        <ComplexCompare
+          propertyType={propertyType}
+          items={comparePicked}
+          notes={noteMap}
+          reviews={reviewMap}
+          onClose={() => setComparing(false)}
+        />
       )}
     </Shell>
   );
@@ -606,7 +626,18 @@ function Stat({ label, value, tone }) {
  * <p>메모 칸은 <b>카드 안에 늘 펼쳐 둔다</b>. 모아 놓고 보는 화면이므로 한 번 더 눌러야
  * 보이면 "한눈에" 가 아니다. 빈 메모는 옅은 안내 글만 보여 자리를 적게 쓴다.
  */
-function FavoriteCard({ row, onOpen, onDrop, onKeep, onSaveNote, onDropTarget, onSaveTarget }) {
+function FavoriteCard({
+  row,
+  onOpen,
+  onDrop,
+  onKeep,
+  onSaveNote,
+  onDropTarget,
+  onSaveTarget,
+  picked,
+  pickFull,
+  onTogglePick,
+}) {
   const [note, setNote] = useState(row.note || "");
   const saved = row.note || "";
   const fresh = (Number(row.trade_new_count) || 0) + (Number(row.rent_new_count) || 0);
@@ -627,8 +658,34 @@ function FavoriteCard({ row, onOpen, onDrop, onKeep, onSaveNote, onDropTarget, o
   }, [row.note]);
 
   return (
-    <article style={cardStyle}>
+    <article style={picked ? cardOnStyle : cardStyle}>
       <div style={cardHeadStyle}>
+        {/*
+          **비교할 단지를 여기서 고른다**(2026-12-08). 카드를 누르면 지도로 가 버리므로 고르는
+          자리는 따로 있어야 한다. 넷을 채우면 안 고른 칸은 잠근다 — 눌러도 아무 일이 없으면
+          고장으로 읽힌다.
+        */}
+        {onTogglePick && (
+          <input
+            type="checkbox"
+            checked={Boolean(picked)}
+            onChange={onTogglePick}
+            disabled={!picked && pickFull}
+            style={
+              !picked && pickFull
+                ? { ...checkbox(false, true), opacity: 0.4, cursor: "not-allowed" }
+                : checkbox(Boolean(picked), true)
+            }
+            title={
+              picked
+                ? "비교에서 빼기"
+                : pickFull
+                ? "비교는 네 곳까지입니다"
+                : "비교할 단지로 고르기"
+            }
+            aria-label={`${row.apt_nm || row.apt_seq} 비교 대상으로 선택`}
+          />
+        )}
         <button type="button" style={cardTitleButtonStyle} onClick={onOpen} title="지도에서 보기">
           <span style={cardNameStyle}>{row.apt_nm || row.apt_seq}</span>
           <span style={cardSubStyle}>
@@ -945,15 +1002,6 @@ const controlRowStyle = {
   alignItems: "center",
 };
 
-const reportStyle = {
-  ...primaryButton,
-  fontSize: "0.76rem",
-  padding: "0.32rem 0.7rem",
-  whiteSpace: "nowrap",
-};
-
-const reportBusyStyle = { ...reportStyle, opacity: 0.6, cursor: "default" };
-
 const toggleStyle = { ...ghostButton, borderRadius: "999px", fontSize: "0.76rem" };
 
 const toggleOnStyle = {
@@ -982,6 +1030,46 @@ const cardStyle = {
   gap: "0.5rem",
   padding: "0.85rem 0.9rem",
 };
+
+/*
+  **화면 아래에 떠 있는 띠**(고른 개수 + 비교 단추). 지도 패널과 달리 이 화면은 페이지가
+  통째로 구르므로 `position: fixed` 로 화면에 붙인다 — 여기서는 **떠 있는 것이 분명해야**
+  하므로 테두리와 그림자를 둔다(패널 안에서는 그 반대였다).
+
+  오른쪽 아래에 둔다. 가운데에 두면 카드 두 장을 가린다.
+*/
+const pickBarStyle = {
+  position: "fixed",
+  right: "1.1rem",
+  bottom: "1.1rem",
+  zIndex: 900,
+  display: "flex",
+  alignItems: "center",
+  gap: "0.55rem",
+  padding: "0.5rem 0.6rem",
+  borderRadius: "12px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.surfaceSolid,
+  boxShadow: colors.shadow,
+};
+
+const pickCountStyle = { fontSize: "0.78rem", color: colors.textSoft, fontWeight: 600 };
+
+const pickClearStyle = {
+  ...ghostButton,
+  padding: "0.3rem 0.6rem",
+  fontSize: "0.74rem",
+  border: "none",
+  background: "transparent",
+  color: colors.textFaint,
+};
+
+const compareOffStyle = { ...ghostButton, padding: "0.36rem 0.95rem", fontSize: "0.78rem" };
+
+const compareOnStyle = { ...primaryButton, padding: "0.36rem 1.05rem", fontSize: "0.78rem" };
+
+// 비교로 고른 카드만 테두리를 밝힌다 — 바탕까지 바꾸면 목록이 알록달록해진다
+const cardOnStyle = { ...cardStyle, border: `1px solid ${colors.lineStrong}` };
 
 const cardHeadStyle = { display: "flex", alignItems: "flex-start", gap: "0.5rem" };
 
