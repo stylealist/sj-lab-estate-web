@@ -175,7 +175,12 @@ function EstateMap({
   // 마지막으로 받은 핀 질의(종류·영역·기간)와 그때 받은 단지 키 — 같은 화면을 두 번 받지 않게 한다
   const pinQueryRef = useRef("");
   const pinQueryRetryRef = useRef(0);
-  const pinLoadedKeysRef = useRef(new Set());
+  /** 지금 받고 있는 질의(같은 것을 또 부르지 않으려고 들고 있다). */
+  const pinInFlightRef = useRef("");
+  /** 받은 핀이 상한에 **잘렸는지**. 잘리지 않았으면 내 단지는 이미 다 들어 있다. */
+  const pinTruncatedRef = useRef(false);
+  /** 가장 최근 내 단지 목록(응답이 돌아온 순간의 값을 보려고 둔다). */
+  const latestMarkedKeysRef = useRef("");
   const layersRef = useRef({});
 
   const [level, setLevel] = useState("emd");
@@ -805,6 +810,53 @@ function EstateMap({
     ].join(",");
   }, [bbox, zoom]);
 
+  /**
+   * 상한에 잘려 빠진 **내 단지만** 따로 받아 지도에 더한다(2026-12-09).
+   *
+   * <p>화면 영역 조회(무겁다)에 내 단지 목록을 섞으면 사람마다 응답이 달라져 **캐시를 서로
+   * 나눠 쓰지 못한다.** 그래서 무거운 쪽은 모두가 같은 것을 받고, 사람마다 다른 부분만
+   * 이 가벼운 조회(기본키로 몇 개)로 받아 더한다. 이미 올라와 있는 단지는 건너뛴다.
+   */
+  const topUpMarkedPins = useCallback(
+    (keys) => {
+      if (!keys) return;
+      /*
+        **이미 올라와 있는 단지는 빼고 묻는다.** 핀에는 따로 번호(feature id)를 붙이지 않으므로
+        속성(`apt_seq`)으로 모은다 — 300개짜리를 한 번 훑는 일이라 비용이 없다.
+      */
+      const onMap = new Set();
+      pinSourceRef.current.getFeatures().forEach((feature) => {
+        const key = feature.get("apt_seq");
+        if (key) onMap.add(key);
+      });
+      const want = keys.split(",").filter((key) => key && !onMap.has(key));
+      if (want.length === 0) return;
+      fetchMapComplexes(propertyType, {
+        // 보충 조회는 bbox 를 보지 않지만 **형식 검사는 지나야** 한다(최소 < 최대)
+        bbox: "0,0,1,1",
+        fromYm,
+        toYm,
+        keys: want.join(","),
+        onlyKeys: 1,
+      })
+        .then((geojson) => {
+          const features = (geojson.features || []).filter((item) => {
+            const key = item.properties && item.properties.apt_seq;
+            return key && !onMap.has(key);
+          });
+          if (features.length === 0) return;
+          pinSourceRef.current.addFeatures(
+            geoJsonFormat.readFeatures({ type: "FeatureCollection", features })
+          );
+          setPinLoadedAt(Date.now());
+        })
+        .catch(() => {
+          // 보충이 실패해도 지도는 그대로다 — 내 단지 표시만 빠진다
+        });
+    },
+    [propertyType, fromYm, toYm]
+  );
+
   useEffect(() => {
     if (!fromYm || !toYm) return;
     // 줌이 멀면 핀을 비우고, 준비 상태만 한 번 물어 본다(화면이 "왜 핀이 없는지" 알리도록)
@@ -812,25 +864,34 @@ function EstateMap({
     const queryBbox = probeOnly ? "13900000,4400000,14600000,4700000" : pinBboxKey;
 
     /*
-      **내 단지 목록만 늦게 왔다고 다시 받지 않는다**(2026-12-09).
+      **내 단지 목록만 늦게 왔다고 같은 화면을 또 받지 않는다**(2026-12-09).
 
-      `markedKeys` 는 "상한에 걸려도 내 단지는 먼저 고르라"고 서버에 주는 값이다. 그런데
-      첫 화면에서는 지도가 **내 단지 목록보다 먼저** 뜨므로, 목록이 도착하는 순간 같은 화면을
-      **한 번 더 받는 일**이 생긴다(실측: 핀 요청 2번 · 둘째가 762ms 더 걸림).
+      첫 화면에서는 지도가 **내 단지 목록보다 먼저** 뜬다. 종전에는 그 목록을 화면 영역
+      조회에 섞어 보내서, 목록이 도착하는 순간 **같은 화면을 통째로 한 번 더** 받았다
+      (실측: 똑같은 핀 요청 2번 · 둘 다 1.1초, 끝나는 시각도 같다 — 서로 밀어 주고 있었다).
 
-      이미 받아 둔 핀 안에 내 단지가 **모두 들어 있으면 다시 받을 이유가 없다** — 표시(별·
-      메모)는 핀을 다시 그리기만 하면 되고 그 일은 아래 `memberMarks` effect 가 한다.
-      빠진 단지가 있을 때만(상한에 잘렸을 때) 다시 받는다.
+      지금은 화면 영역 조회에 목록을 싣지 않는다. 상한에 잘려 내 단지가 빠졌을 때만
+      `topUpMarkedPins` 가 **그 단지들만** 따로 받아 더한다.
+
+      **"내 단지가 응답에 없으면 다시 받는다"로 판정하지 말 것** — 화면 밖에 있는 내 단지는
+      무엇을 해도 응답에 없으므로 끝없이 다시 받는다. 잘렸는지는 **서버가 알려 준다**.
     */
+    latestMarkedKeysRef.current = markedKeys || "";
     const queryKey = [propertyType, queryBbox, fromYm, toYm, probeOnly].join("|");
     if (pinQueryRef.current === queryKey && pinRetry === pinQueryRetryRef.current) {
-      const missing = markedKeys
-        ? markedKeys.split(",").some((key) => key && !pinLoadedKeysRef.current.has(key))
-        : false;
-      if (!missing) return undefined;
+      // 지금 받고 있는 중이면 기다린다 — 끝난 뒤에 다시 받을지 따진다
+      if (pinInFlightRef.current === queryKey) return undefined;
+      /*
+        화면 영역 조회는 누구에게나 같으므로 **같은 질의면 다시 받을 일이 없다.** 내 단지
+        목록이 늦게 와도 여기서는 아무 일도 하지 않고, 잘렸을 때만 아래 보충 조회가 돈다.
+      */
+      if (!pinTruncatedRef.current || !markedKeys) return undefined;
+      topUpMarkedPins(markedKeys);
+      return undefined;
     }
     pinQueryRef.current = queryKey;
     pinQueryRetryRef.current = pinRetry;
+    pinInFlightRef.current = queryKey;
 
     let alive = true;
     fetchMapComplexes(propertyType, {
@@ -839,11 +900,10 @@ function EstateMap({
       toYm,
       limit: probeOnly ? 1 : PIN_LIMIT,
       /*
-        **내가 담아 둔 단지를 함께 보낸다**(2026-12-02 사용자 지적). 속도 때문에 상한을 두고
-        거래가 많은 순으로 자르는데, 빽빽한 동네에서는 **표시해 둔 단지가 그대로 잘려 나갔다.**
-        서버가 이 목록을 먼저 고른다 — 상한이 표시 개수보다 커서 반드시 들어온다.
+        **내 단지 목록은 여기에 싣지 않는다**(2026-12-09). 섞어 보내면 사람마다 응답이 달라져
+        **이 무거운 조회의 캐시를 아무도 나눠 쓰지 못한다**(0.5초짜리다). 상한에 잘려 내
+        단지가 빠졌을 때만 아래에서 **그것만 따로** 받아 더한다.
       */
-      keys: probeOnly ? undefined : markedKeys || undefined,
     })
       .then((geojson) => {
         if (!alive) return;
@@ -856,9 +916,25 @@ function EstateMap({
         });
         if (onPinStatus) onPinStatus(geojson);
         pinSourceRef.current.clear();
-        pinLoadedKeysRef.current = new Set(
-          (geojson.features || []).map((item) => item.properties && item.properties.apt_seq)
-        );
+        pinInFlightRef.current = "";
+        /*
+          상한에 **잘렸을 때만** 내 단지 목록이 결과를 바꿀 수 있다. 받는 사이에 목록이
+          도착했고 잘리기까지 했다면 그때 한 번 더 받는다(다음 번에는 보낸 목록과 같아져 멈춘다).
+        */
+        /*
+          **잘렸는지는 서버가 알려 준다**(`pins_truncated`). 받은 개수로 따지면 틀린다 —
+          서버가 상한만큼 고른 뒤 "그 기간에 거래가 있는 단지만" 남기므로, 잘렸는데도 개수가
+          상한보다 적다(실측: 고른 300 · 내려온 295). 옛 서버가 붙어 있으면 그 값이 없으므로
+          개수로 대신 따진다.
+        */
+        pinTruncatedRef.current =
+          !probeOnly &&
+          (typeof geojson.pins_truncated === "boolean"
+            ? geojson.pins_truncated
+            : (geojson.features || []).length >= PIN_LIMIT);
+        if (pinTruncatedRef.current && latestMarkedKeysRef.current) {
+          topUpMarkedPins(latestMarkedKeysRef.current);
+        }
         if (!probeOnly && geojson.features && geojson.features.length > 0) {
           pinSourceRef.current.addFeatures(geoJsonFormat.readFeatures(geojson));
         }
@@ -872,7 +948,8 @@ function EstateMap({
       .catch(() => {
         if (!alive) return;
         pinSourceRef.current.clear();
-        pinLoadedKeysRef.current = new Set();
+        pinInFlightRef.current = "";
+        pinTruncatedRef.current = false;
         // 실패한 질의는 "받아 둔 것"으로 치지 않는다 — 다음 차례에 다시 부를 수 있게 비운다
         pinQueryRef.current = "";
         // 호출 자체가 실패해도 같은 이유로 다시 물어본다(게이트웨이 기동 중 등)
@@ -887,7 +964,7 @@ function EstateMap({
         retryTimerRef.current = null;
       }
     };
-    // 내 단지 목록이 바뀌면 다시 받는다 — 방금 담은 단지가 바로 핀으로 올라와야 한다
+    // 내 단지 목록이 바뀌면 다시 받을지 위에서 따진다(잘렸을 때만 다시 받는다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry, markedKeys]);
 
