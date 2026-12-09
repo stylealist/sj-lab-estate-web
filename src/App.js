@@ -881,6 +881,7 @@ function App() {
                     onChange={setFacilityKinds}
                     counts={facilityCounts || {}}
                     ready={facilityReady}
+                    availableKinds={status ? status.facilityKinds : null}
                     zoomEnough={facilityCounts !== null}
                   />
                 </>
