@@ -173,6 +173,18 @@ export const fetchComplexTrades = (type, aptSeq, params) =>
 export const fetchComplexRentTrades = (type, aptSeq, params) =>
   get(`/${type}/complexes/${encodeURIComponent(aptSeq)}/rent/trades`, params);
 
+/**
+ * 단지 주변 생활 환경 — 종류마다 <b>가장 가까운 한 곳</b>의 이름·거리(직선)와 반경 안 개수.
+ *
+ * <p>학교는 <b>초·중·고를 나눠</b> 온다. "초등학교를 품은 아파트" 인지는 개수가 아니라
+ * **어느 학교가 몇 m 인지**로만 알 수 있다.
+ *
+ * <p>표가 없거나 권한이 없으면 오류가 아니라 `ready:false`, 좌표를 아직 못 받은 단지는
+ * `coordinates_ready:false` 로 온다 — 화면은 그 칸만 숨긴다.
+ */
+export const fetchComplexNearby = (type, aptSeq) =>
+  get(`/${type}/complexes/${encodeURIComponent(aptSeq)}/nearby`);
+
 // 고른 단지의 테두리(연속지적도 필지, GeoJSON Feature).
 // 아직 못 받았으면 오류가 아니라 { available: false } 로 온다 — 테두리가 없어도 핀·팝업은 정상이다.
 // 핀 응답에 함께 담지 않는다(폴리곤 하나가 수십 KB 라 화면의 300개를 보내면 수 MB 가 된다).

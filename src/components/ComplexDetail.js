@@ -3,6 +3,7 @@ import { colors } from "../theme";
 import {
   fetchComplexDetail,
   fetchComplexMonthly,
+  fetchComplexNearby,
   fetchComplexRentMonthly,
   fetchComplexRentTrades,
   fetchComplexTrades,
@@ -105,6 +106,13 @@ function ComplexDetail({
   // 첫 묶음(단지 기본 + 월별 + 최근 거래)이 다 들어왔는지. 그 전에는 내용 대신 자리맞춤을 보여 준다.
   const [firstLoaded, setFirstLoaded] = useState(false);
   const [error, setError] = useState("");
+  /*
+    **주변 환경**(2026-12-09) — 가장 가까운 학교·버스정류장·편의시설의 이름과 거리.
+    단지 기본 정보와 **따로 받는다**: 이 값이 늦어도 가격·추세는 먼저 보여야 하고,
+    표나 권한이 없으면 이 칸만 빠지면 된다.
+  */
+  const [nearby, setNearby] = useState(null);
+
   // 단지 기본 정보 + 평형 목록
   useEffect(() => {
     let alive = true;
@@ -129,6 +137,19 @@ function ComplexDetail({
       alive = false;
     };
   }, [propertyType, aptSeq, umdNm]);
+
+  // 주변 환경(기간·평형과 무관하므로 단지가 바뀔 때만 받는다)
+  useEffect(() => {
+    let alive = true;
+    setNearby(null);
+    fetchComplexNearby(propertyType, aptSeq)
+      .then((data) => alive && setNearby(data))
+      // 주변 정보는 덤이다 — 못 받아도 화면에 오류를 띄우지 않고 그 칸만 빠진다.
+      .catch(() => alive && setNearby({ ready: false }));
+    return () => {
+      alive = false;
+    };
+  }, [propertyType, aptSeq]);
 
   // 월별 매매 + 월별 전월세 + 최근 거래를 한 번에 받는다(탭은 화면에서만 바꾼다)
   useEffect(() => {
@@ -519,6 +540,43 @@ function ComplexDetail({
                 {gapInfo.converted
                   ? " 전세 거래가 없어 월세를 전환율 연 5%로 환산했습니다."
                   : ""}
+              </p>
+            </div>
+          )}
+
+          {/*
+            **주변 환경**(2026-12-09) — 학교는 초·중·고를 나눠 이름까지 보여 준다.
+            "초등학교를 품은 아파트" 인지는 개수가 아니라 **어느 학교가 몇 m 인지**로만 안다.
+            거리는 **직선거리**이므로 실제로 걷는 길은 더 길다 — 그 사실을 아래에 적는다.
+          */}
+          {nearby && nearby.ready && nearby.coordinates_ready && nearby.items.length > 0 && (
+            <div style={gapBoxStyle}>
+              <div style={gapHeadStyle}>
+                <span style={gapTitleStyle}>주변 환경</span>
+                <span style={nearbyNoteStyle}>직선거리</span>
+              </div>
+              <div style={nearbyGridStyle}>
+                {nearby.items
+                  .filter((item) => item.distance_m !== null && item.distance_m !== undefined)
+                  .map((item) => (
+                    <div key={item.kind} style={nearbyRowStyle}>
+                      <span style={nearbyLabelStyle}>{item.label}</span>
+                      <span style={nearbyNameStyle} title={item.name || ""}>
+                        {item.name || "-"}
+                      </span>
+                      <span style={nearbyDistStyle}>
+                        {formatMeters(item.distance_m)}
+                        <span style={nearbyWalkStyle}>도보 {item.walk_min}분</span>
+                      </span>
+                    </div>
+                  ))}
+              </div>
+              <p style={gapNoteStyle}>
+                걸어서 가는 길은 이보다 멉니다 · 반경 {nearby.radius_m}m 안{" "}
+                {nearby.items
+                  .filter((item) => Number(item.count_in_radius) > 0)
+                  .map((item) => `${item.label} ${item.count_in_radius}`)
+                  .join(" · ") || "시설 없음"}
               </p>
             </div>
           )}
@@ -933,6 +991,49 @@ const headlineValueStyle = {
 const headlineSubStyle = { fontSize: "0.8rem", color: colors.textSoft, lineHeight: 1.45 };
 
 const chartBoxStyle = { marginTop: "0.6rem" };
+
+/** 거리 표기. 1km 가 넘으면 m 로 적어도 읽히지 않는다(1,240m → 1.2km). */
+function formatMeters(m) {
+  const value = Number(m);
+  if (!Number.isFinite(value)) return "-";
+  if (value >= 1000) return `${(value / 1000).toFixed(1)}km`;
+  return `${value}m`;
+}
+
+const nearbyNoteStyle = { fontSize: "0.72rem", color: colors.textFaint };
+const nearbyGridStyle = { display: "flex", flexDirection: "column", gap: "0.2rem" };
+const nearbyRowStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  gap: "0.45rem",
+  fontSize: "0.82rem",
+  // 폰에서도 한 줄로 둔다 — 이름이 길면 그 칸만 줄여 자른다(아래 minWidth: 0).
+  minWidth: 0,
+};
+const nearbyLabelStyle = {
+  flex: "0 0 4.2rem",
+  color: colors.textSoft,
+};
+const nearbyNameStyle = {
+  flex: "1 1 auto",
+  minWidth: 0,
+  color: colors.text,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+const nearbyDistStyle = {
+  flex: "0 0 auto",
+  color: colors.text,
+  fontVariantNumeric: "tabular-nums",
+  fontWeight: 600,
+};
+const nearbyWalkStyle = {
+  marginLeft: "0.35rem",
+  fontSize: "0.72rem",
+  fontWeight: 400,
+  color: colors.textFaint,
+};
 
 const subTitleStyle = {
   fontFamily: "Poppins, Inter, sans-serif",
