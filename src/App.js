@@ -180,6 +180,8 @@ function App() {
   const [meta, setMeta] = useState(null);
   const [regions, setRegions] = useState([]);
   const [loadError, setLoadError] = useState("");
+  /** 범위·지역 목록을 이미 받은(또는 받는 중인) 매물 종류 — 같은 종류를 두 번 부르지 않게 한다. */
+  const metaLoadedForRef = useRef("");
 
   // 첫 조회(상태·범위·지역 목록)가 끝날 때까지도 로딩바를 보여 준다
   const [initialLoading, setInitialLoading] = useState(true);
@@ -471,12 +473,29 @@ function App() {
     };
   }, [memberReady, targetReady, reviewReady, memberReload]);
 
-  // 고른 종류의 데이터 범위와 지역 목록. 종류를 바꾸면 다시 읽는다.
+  /*
+    고른 종류의 데이터 범위와 지역 목록. 종류를 바꾸면 다시 읽는다.
+
+    **`/estate/status` 를 기다리지 않는다**(2026-12-09 사용자 지적: "첫 접속에 핀이 늦게
+    뜬다"). 종전에는 status → (meta · regions) → 지도 호출 순으로 **세 번을 줄줄이** 기다려,
+    운영에서 핀 요청이 **838ms 에야 시작**됐다(실측: status 366~430 · meta 524~797 ·
+    핀 838~2137). 기간(`fromYm`·`toYm`)이 meta 에서 와야 지도가 움직이기 때문이다.
+
+    status 는 "쓸 수 있는 상태인가"를 알려 줄 뿐이고, 기본 종류(`apt`)는 바뀌지 않는다 —
+    그래서 **처음부터 나란히** 부른다. status 가 나중에 "준비 안 됨" 으로 오면 화면이 그
+    안내를 띄우므로 여기서 받아 둔 값은 쓰이지 않는다(헛도는 호출 2개가 전부다).
+
+    **같은 종류를 두 번 받지 않게** `metaLoadedForRef` 로 막는다 — status 가 도착하면 이
+    effect 가 한 번 더 도는데, 그때 또 부르면 호출만 늘고 첫 화면은 그대로다.
+  */
   useEffect(() => {
-    if (!status || !status.ready || !currentType.available) {
-      if (status && !status.ready) setInitialLoading(false);
+    if (status && (!status.ready || !currentType.available)) {
+      if (!status.ready) setInitialLoading(false);
+      metaLoadedForRef.current = "";
       return;
     }
+    if (metaLoadedForRef.current === propertyType) return;
+    metaLoadedForRef.current = propertyType;
     setLoadError("");
     setInitialLoading(true);
     Promise.all([fetchMeta(propertyType), fetchRegions(propertyType)])
@@ -503,7 +522,11 @@ function App() {
           setFromYm(String(all.length > 12 ? all[11] : all[all.length - 1]));
         }
       })
-      .catch((error) => setLoadError(error.message))
+      .catch((error) => {
+        // 실패하면 다음 차례에 다시 받을 수 있게 표시를 지운다(status 가 오면 한 번 더 돈다)
+        metaLoadedForRef.current = "";
+        setLoadError(error.message);
+      })
       .finally(() => setInitialLoading(false));
   }, [status, propertyType, currentType.available]);
 
@@ -946,17 +969,31 @@ function App() {
                 밀려 접기 버튼과 겹쳐 보였다. 패널 **다음에** 두어 결과 목록이 패널보다
                 위에 그려지게 한다. */}
             <div ref={searchRowRef} style={mapSearchStyle(mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone), isPhone, panelOpen)}>
-              <ComplexSearch propertyType={propertyType} onSelect={handleSelectComplexFromSearch} />
+              {/*
+                **빈 자리는 클릭을 가로채지 않게 한다**(2026-12-09 사용자 지적: "배경지도
+                이미지를 눌러도 안 바뀌고 글자를 눌러야 바뀐다"). 이 줄은 오른쪽 끝까지
+                뻗어 있고(`right: 0.75rem`) 쌓임 차례도 배경지도 묶음보다 위라, **눈에
+                보이지 않는 빈 칸이 배경지도 미리보기 그림 위를 덮고** 있었다(실측: 그림은
+                y 149~191, 이 줄은 140~177 — 위쪽 절반만 가려 글자는 눌렸다).
+
+                줄 자체는 `pointerEvents: none` 으로 두고 **안에 든 것만 다시 켠다** — 폭을
+                줄이면 태블릿에서 다시 넘치므로(2026-12-03 기록) 자리는 그대로 두는 쪽이다.
+              */}
+              <div style={searchItemStyle}>
+                <ComplexSearch propertyType={propertyType} onSelect={handleSelectComplexFromSearch} />
+              </div>
               {/* 담아 둔 단지·메모를 지도를 떠나지 않고 본다(2026-11-25) */}
-              <MinePopover
-                enabled={Boolean(memberMarks)}
-                marks={memberMarks}
-                favorites={mineRows}
-                loading={mineLoading}
-                onOpen={handleOpenMine}
-                onSelect={handleSelectComplexFromSearch}
-                onGoMyPage={() => setPage("mine")}
-              />
+              <div style={searchItemStyle}>
+                <MinePopover
+                  enabled={Boolean(memberMarks)}
+                  marks={memberMarks}
+                  favorites={mineRows}
+                  loading={mineLoading}
+                  onOpen={handleOpenMine}
+                  onSelect={handleSelectComplexFromSearch}
+                  onGoMyPage={() => setPage("mine")}
+                />
+              </div>
             </div>
           </div>
         ))}
@@ -1012,7 +1049,24 @@ const mapSearchStyle = (left, isPhone, panelOpen) => ({
   */
   flexWrap: "wrap",
   minWidth: 0,
+  /*
+    **빈 자리는 클릭을 그냥 통과시킨다**(2026-12-09). 이 줄은 오른쪽 끝까지 뻗어 있고
+    `zIndex: 6` 이라 배경지도 고르기(`zIndex: 4`)보다 위에 있다 — 아무것도 그리지 않는
+    자리까지 클릭을 먹어 **배경지도 미리보기 그림이 눌리지 않았다.** 안에 든 것은
+    `searchItemStyle` 이 다시 켠다.
+  */
+  pointerEvents: "none",
 });
+
+/**
+ * 지도 위 검색 줄 안의 실제 내용 — 위에서 끈 클릭을 여기서만 다시 켠다.
+ *
+ * <p><b>`display: flex` + `minWidth: 0` 을 반드시 함께 둘 것</b>(2026-12-09). 이 상자를
+ * 끼우면서 검색창이 <b>flex 항목이 아니게 되어</b> 좁은 화면에서 줄어들지 않았다 —
+ * 폭 390px 에서 문서가 414px 로 넓어졌다(실측). 이 상자가 다시 flex 상자가 되면 안의
+ * 검색창이 전처럼 줄어든다.
+ */
+const searchItemStyle = { pointerEvents: "auto", minWidth: 0, display: "flex" };
 
 
 

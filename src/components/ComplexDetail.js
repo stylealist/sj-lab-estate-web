@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { colors } from "../theme";
 import {
   fetchComplexDetail,
@@ -148,6 +148,25 @@ function ComplexDetail({
   // 거래 내역도 탭을 따라 바뀐다(매매 ↔ 전월세). 서버가 최근 계약일 먼저로 정렬해 준다.
   const dealRows = mode === "trade" ? trades : rentTrades;
   const latest = monthly.length > 0 ? monthly[monthly.length - 1] : null;
+
+  /*
+    거래 내역의 **몸통에 생긴 스크롤 막대 두께**를 재어 머리말 오른쪽에 같은 여백을 준다
+    (2026-12-09). 머리말과 몸통이 다른 상자라 이걸 맞추지 않으면 마지막 칸이 막대 두께만큼
+    어긋난다. 운영체제·브라우저마다 두께가 달라 값을 적어 두지 않고 **실제로 잰다**(막대가
+    겹쳐 뜨는 환경이면 0 이고, 그때는 여백도 없는 것이 맞다).
+  */
+  const dealBodyRef = useRef(null);
+  const [dealScrollbar, setDealScrollbar] = useState(0);
+  /*
+    **매 렌더 뒤에 다시 잰다.** 처음에는 "거래 내역이 바뀔 때만" 재게 했는데 **늘 0 이 나왔다**
+    (상자가 아직 제 크기를 갖기 전에 재는 경우가 있다). 값이 같으면 상태를 바꾸지 않으므로
+    다시 그리는 일이 되풀이되지 않는다.
+  */
+  useLayoutEffect(() => {
+    const box = dealBodyRef.current;
+    const width = box ? Math.max(0, box.offsetWidth - box.clientWidth) : 0;
+    setDealScrollbar((prev) => (prev === width ? prev : width));
+  });
 
   /**
    * 이 단지의 전월세에 보증금이 하나도 없는지.
@@ -468,17 +487,34 @@ function ComplexDetail({
             <p style={noteStyle}>{loading ? "불러오는 중…" : "표시할 거래 내역이 없습니다."}</p>
           ) : (
             <>
-              <div style={scrollBoxStyle}>
-                <table style={stickyTableStyle}>
-                  <thead>
-                    <tr>
-                      <th style={stickyThStyle}>계약일</th>
-                      <th style={stickyThNumStyle}>층</th>
-                      <th style={stickyThNumStyle}>전용(㎡)</th>
-                      <th style={stickyThNumStyle}>{mode === "trade" ? "거래가" : "보증금 / 월세"}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              {/*
+                **머리말과 몸통을 따로 둔다**(2026-12-09 사용자 요청). 종전에는 한 상자 안에서
+                머리말만 위에 붙였는데(sticky), 그러면 **스크롤 막대가 머리말 옆까지** 올라와
+                머리말이 반쯤 잘려 보였다. 지금은 머리말은 스크롤되지 않는 칸에 두고 **몸통만**
+                스크롤한다 — 막대도 몸통 높이에만 생긴다.
+
+                두 표의 칸 너비를 맞추려면 **`tableLayout: fixed` + 같은 `colgroup`** 이 필요하다
+                (각자 내용에 맞춰 너비를 정하면 머리말과 몸통이 어긋난다). 몸통에 생긴
+                스크롤 막대 두께만큼 머리말 오른쪽에 **같은 여백**을 줘 마지막 칸을 맞춘다.
+              */}
+              <div style={dealBoxStyle}>
+                <div style={dealHeadBoxStyle(dealScrollbar)}>
+                  <table style={dealTableStyle}>
+                    <DealCols />
+                    <thead>
+                      <tr>
+                        <th style={dealThStyle}>계약일</th>
+                        <th style={dealThNumStyle}>층</th>
+                        <th style={dealThNumStyle}>전용(㎡)</th>
+                        <th style={dealThNumStyle}>{mode === "trade" ? "거래가" : "보증금 / 월세"}</th>
+                      </tr>
+                    </thead>
+                  </table>
+                </div>
+                <div ref={dealBodyRef} style={dealBodyBoxStyle}>
+                  <table style={dealTableStyle}>
+                    <DealCols />
+                    <tbody>
                     {dealRows.map((row, idx) => (
                       <tr key={`${row.deal_year}-${row.deal_month}-${row.deal_day}-${idx}`}>
                         <td style={tdStyle}>
@@ -505,8 +541,9 @@ function ComplexDetail({
                         )}
                       </tr>
                     ))}
-                  </tbody>
-                </table>
+                    </tbody>
+                  </table>
+                </div>
               </div>
               {dealRows.length >= TRADE_LIMIT && (
                 <p style={moreNoteStyle}>
@@ -821,47 +858,91 @@ const tdNumStyle = { ...tdStyle, textAlign: "right", fontWeight: 500 };
 
 const cellSubStyle = { display: "block", fontSize: "0.74rem", color: colors.textFaint, lineHeight: 1.35 };
 
+/*
+  거래 내역 상자(2026-11-11 만듦, 2026-12-09 머리말·몸통 분리).
+
+  **높이를 제한하고 안에서만 스크롤한다** — 기록이 수백 건인 단지에서 표를 그대로 늘리면
+  패널이 끝없이 길어져 아래 안내문까지 한참 내려가야 한다.
+
+  이 묶음(`dealBoxStyle` 아래)은 **`tableStyle`·`thStyle` 뒤에 두어야 한다** — 위에 두면
+  아직 만들어지지 않은 값을 펼치려 해서 화면이 흰 채로 뜬다(module 평가 순서).
+*/
+
 /**
- * 거래 내역 상자(2026-11-11).
+ * 거래 내역 상자 — <b>머리말 칸 + 몸통 칸</b>으로 나뉜다(2026-12-09 사용자 요청).
  *
- * <p><b>높이를 제한하고 안에서만 스크롤한다.</b> 기록이 수백 건인 단지에서 표를 그대로 늘리면
- * 패널이 끝없이 길어져 아래 안내문까지 한참 내려가야 한다. `overscrollBehavior: contain` 은
- * 상자 끝에서 패널 전체가 따라 움직이지 않게 막는다(스크롤이 두 겹이라 필요하다).
- *
- * <p>이 묶음은 <b>`tableStyle`·`thStyle` 뒤에 두어야 한다</b> — 위에 두면 아직 만들어지지 않은
- * 값을 펼치려 해서 화면이 흰 채로 뜬다(module 평가 순서).
+ * <p>종전에는 한 상자 안에서 머리말만 위에 붙였는데(sticky), 그러면 <b>스크롤 막대가 머리말
+ * 옆까지</b> 올라와 머리말이 반쯤 잘려 보였다. 지금은 머리말을 스크롤되지 않는 칸에 두고
+ * <b>몸통만</b> 스크롤하므로 막대도 몸통 높이에만 생긴다.
  */
-const scrollBoxStyle = {
-  maxHeight: "19rem",
-  overflowY: "auto",
-  overflowX: "hidden",
+const dealBoxStyle = {
   border: `1px solid ${colors.line}`,
   borderRadius: "10px",
   background: colors.raised,
+  overflow: "hidden",
+};
+
+/**
+ * 머리말 칸. <b>몸통의 스크롤 막대 두께만큼 오른쪽에 여백</b>을 줘야 마지막 칸이 맞는다
+ * (막대가 없는 환경에서는 0 이라 그대로다).
+ */
+const dealHeadBoxStyle = (gutter) => ({
+  paddingRight: gutter ? gutter + "px" : 0,
+  background: colors.raisedSolid,
+  borderBottom: `1px solid ${colors.line}`,
+});
+
+/**
+ * 몸통 칸 — 여기에만 스크롤이 생긴다.
+ *
+ * <p>`overscrollBehavior: contain` 은 상자 끝에서 패널 전체가 따라 움직이지 않게 막는다
+ * (스크롤이 두 겹이라 필요하다). 높이는 머리말(약 2rem)을 뺀 값이라 상자 전체 높이는
+ * 종전(19rem)과 비슷하다.
+ */
+const dealBodyBoxStyle = {
+  maxHeight: "17rem",
+  overflowY: "auto",
+  overflowX: "hidden",
   overscrollBehavior: "contain",
   WebkitOverflowScrolling: "touch",
 };
 
 /**
- * 상자 안의 표 — 머리말이 위에 붙는다(스크롤 중에도 어느 칸인지 보인다).
+ * 머리말·몸통 두 표의 칸 너비를 맞추는 값.
  *
- * <p><b>`borderCollapse` 가 separate 여야 머리말이 붙는다.</b> collapse 에서는 칸 테두리가
- * 표 전체에 속해 sticky 가 걸린 칸과 함께 움직이지 않는다 — 그래서 밑줄을 테두리가 아니라
- * 안쪽 그림자로 그린다.
+ * <p><b>`tableLayout: fixed` 와 같은 `colgroup` 이 함께 있어야 한다</b> — 표마다 제 내용에
+ * 맞춰 너비를 정하면 머리말과 몸통이 어긋난다.
  */
-const stickyTableStyle = { ...tableStyle, borderCollapse: "separate", borderSpacing: 0 };
+const dealTableStyle = { ...tableStyle, tableLayout: "fixed" };
 
-const stickyThStyle = {
+const DEAL_COL_WIDTHS = ["25%", "13%", "20%", "42%"];
+
+/** 두 표에 같은 칸 너비를 넣는다(한 곳만 고치면 어긋나므로 함께 쓴다). */
+function DealCols() {
+  return (
+    <colgroup>
+      {DEAL_COL_WIDTHS.map((width) => (
+        <col key={width} style={{ width }} />
+      ))}
+    </colgroup>
+  );
+}
+
+/*
+  **머리말 바탕은 불투명한 색을 쓴다**(2026-12-09). 머리말과 몸통을 나누기 전에는 상자와 같은
+  `raised`(반투명)를 썼는데, 그 아래로 **행이 지나가며 비쳐** 글자가 두 겹으로 읽혔다.
+  지금은 칸이 나뉘어 비칠 일이 없지만, 색은 그때 맞춘 값을 그대로 둔다(머리말이 몸통보다
+  한 단 또렷해 구분된다).
+
+  밑줄은 머리말 칸(`dealHeadBoxStyle`)이 그리므로 여기서는 테두리를 지운다.
+*/
+const dealThStyle = {
   ...thStyle,
-  position: "sticky",
-  top: 0,
-  zIndex: 1,
-  background: colors.raised,
+  background: colors.raisedSolid,
   border: "none",
-  boxShadow: `inset 0 -1px 0 ${colors.line}`,
 };
 
-const stickyThNumStyle = { ...stickyThStyle, textAlign: "right" };
+const dealThNumStyle = { ...dealThStyle, textAlign: "right" };
 
 const footNoteStyle = {
   margin: "1rem 0 0",

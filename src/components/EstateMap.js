@@ -172,6 +172,10 @@ function EstateMap({
   const boundarySourceRef = useRef(new VectorSource());
   // 핀 재시도 타이머(화면을 떠나면 끈다)
   const retryTimerRef = useRef(null);
+  // 마지막으로 받은 핀 질의(종류·영역·기간)와 그때 받은 단지 키 — 같은 화면을 두 번 받지 않게 한다
+  const pinQueryRef = useRef("");
+  const pinQueryRetryRef = useRef(0);
+  const pinLoadedKeysRef = useRef(new Set());
   const layersRef = useRef({});
 
   const [level, setLevel] = useState("emd");
@@ -807,6 +811,27 @@ function EstateMap({
     const probeOnly = !pinBboxKey;
     const queryBbox = probeOnly ? "13900000,4400000,14600000,4700000" : pinBboxKey;
 
+    /*
+      **내 단지 목록만 늦게 왔다고 다시 받지 않는다**(2026-12-09).
+
+      `markedKeys` 는 "상한에 걸려도 내 단지는 먼저 고르라"고 서버에 주는 값이다. 그런데
+      첫 화면에서는 지도가 **내 단지 목록보다 먼저** 뜨므로, 목록이 도착하는 순간 같은 화면을
+      **한 번 더 받는 일**이 생긴다(실측: 핀 요청 2번 · 둘째가 762ms 더 걸림).
+
+      이미 받아 둔 핀 안에 내 단지가 **모두 들어 있으면 다시 받을 이유가 없다** — 표시(별·
+      메모)는 핀을 다시 그리기만 하면 되고 그 일은 아래 `memberMarks` effect 가 한다.
+      빠진 단지가 있을 때만(상한에 잘렸을 때) 다시 받는다.
+    */
+    const queryKey = [propertyType, queryBbox, fromYm, toYm, probeOnly].join("|");
+    if (pinQueryRef.current === queryKey && pinRetry === pinQueryRetryRef.current) {
+      const missing = markedKeys
+        ? markedKeys.split(",").some((key) => key && !pinLoadedKeysRef.current.has(key))
+        : false;
+      if (!missing) return undefined;
+    }
+    pinQueryRef.current = queryKey;
+    pinQueryRetryRef.current = pinRetry;
+
     let alive = true;
     fetchMapComplexes(propertyType, {
       bbox: queryBbox,
@@ -831,6 +856,9 @@ function EstateMap({
         });
         if (onPinStatus) onPinStatus(geojson);
         pinSourceRef.current.clear();
+        pinLoadedKeysRef.current = new Set(
+          (geojson.features || []).map((item) => item.properties && item.properties.apt_seq)
+        );
         if (!probeOnly && geojson.features && geojson.features.length > 0) {
           pinSourceRef.current.addFeatures(geoJsonFormat.readFeatures(geojson));
         }
@@ -844,6 +872,9 @@ function EstateMap({
       .catch(() => {
         if (!alive) return;
         pinSourceRef.current.clear();
+        pinLoadedKeysRef.current = new Set();
+        // 실패한 질의는 "받아 둔 것"으로 치지 않는다 — 다음 차례에 다시 부를 수 있게 비운다
+        pinQueryRef.current = "";
         // 호출 자체가 실패해도 같은 이유로 다시 물어본다(게이트웨이 기동 중 등)
         if (pinRetry < PIN_RETRY_MAX) {
           retryTimerRef.current = setTimeout(() => setPinRetry((prev) => prev + 1), PIN_RETRY_MS);
