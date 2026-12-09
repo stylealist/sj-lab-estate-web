@@ -27,6 +27,27 @@ import VisitReview from "./VisitReview";
 const TRADE_LIMIT = 500;
 
 /**
+ * 월세를 전세로 환산할 때 쓰는 **전월세전환율**(연).
+ *
+ * <p>월세 거래는 보증금만 보면 전세보다 훨씬 싸 보여 **나란히 둘 수 없다.** 그래서
+ * `보증금 + 월세 × 12 ÷ 전환율` 로 "전세라면 얼마쯤"을 함께 적는다.
+ *
+ * <p><b>이 값은 가정이다.</b> 실제 전환율은 지역·시기마다 다르고(최근 수도권 아파트는 4~5%대)
+ * 원천 데이터에는 없다. 그래서 화면에 <b>"연 5% 기준"이라고 밝혀 적는다</b> — 평형을 전용률
+ * 0.75 로 환산하면서 전용 ㎡를 함께 적어 두는 것과 같은 규칙이다. 숨기고 쓰면 사람들이
+ * 원천 숫자로 오해한다.
+ */
+const RENT_TO_JEONSE_RATE = 0.05;
+
+/** 월세를 전세로 환산한 금액(만원). 전세 거래(월세 0)는 보증금 그대로다. */
+function toJeonseEquivalent(deposit, monthlyRent) {
+  const base = Number(deposit) || 0;
+  const monthly = Number(monthlyRent) || 0;
+  if (monthly <= 0) return base;
+  return base + (monthly * 12) / RENT_TO_JEONSE_RATE;
+}
+
+/**
  * 단지 상세 — 고른 아파트의 매매·전월세를 월 단위로 보여 준다.
  *
  * <p><b>지도 왼쪽 패널(`MapSidePanel`) 안을 가득 채운다</b>(2026-10-21). 2026-10-15 ~ 10-21 에는
@@ -148,6 +169,96 @@ function ComplexDetail({
   // 거래 내역도 탭을 따라 바뀐다(매매 ↔ 전월세). 서버가 최근 계약일 먼저로 정렬해 준다.
   const dealRows = mode === "trade" ? trades : rentTrades;
   const latest = monthly.length > 0 ? monthly[monthly.length - 1] : null;
+
+  /**
+   * **전세가율** — 전세 보증금이 매매가의 몇 %인가(= 갭 투자에 얼마가 드는가).
+   *
+   * <p>두 표(매매·전월세)를 **이미 받아 두고도 엮어 쓰지 않고** 있었다. 같은 평형·같은 기간의
+   * 두 평균을 나누기만 하면 "얼마를 들고 들어가야 하나"가 바로 보인다.
+   *
+   * <p>평균은 **건수로 가중**한다(달마다 거래 수가 달라 단순 평균은 한 건짜리 달에 끌려간다).
+   * 전세가 없고 월세만 있는 단지는 <b>월세를 환산해</b> 쓰고 그 사실을 화면에 적는다.
+   */
+  const gapInfo = useMemo(() => {
+    const weighted = (items, countKey, valueKey) => {
+      let sum = 0;
+      let count = 0;
+      items.forEach((row) => {
+        const n = Number(row[countKey]) || 0;
+        const value = Number(row[valueKey]) || 0;
+        if (n > 0 && value > 0) {
+          sum += value * n;
+          count += n;
+        }
+      });
+      return count > 0 ? { value: sum / count, count } : null;
+    };
+
+    const trade = weighted(tradeMonthly, "deal_count", "avg_amount");
+    if (!trade) return null;
+
+    const jeonse = weighted(rentMonthly, "jeonse_count", "avg_jeonse_deposit");
+    if (jeonse) {
+      return {
+        trade: trade.value,
+        rent: jeonse.value,
+        rentCount: jeonse.count,
+        tradeCount: trade.count,
+        converted: false,
+      };
+    }
+    // 전세가 없으면 월세를 환산해 본다 — 보증금과 월세액이 둘 다 있어야 한다
+    let sum = 0;
+    let count = 0;
+    rentMonthly.forEach((row) => {
+      const n = Number(row.wolse_count) || 0;
+      const deposit = Number(row.avg_wolse_deposit) || 0;
+      const monthly = Number(row.avg_monthly_rent) || 0;
+      if (n > 0 && monthly > 0) {
+        sum += toJeonseEquivalent(deposit, monthly) * n;
+        count += n;
+      }
+    });
+    if (count === 0) return null;
+    return {
+      trade: trade.value,
+      rent: sum / count,
+      rentCount: count,
+      tradeCount: trade.count,
+      converted: true,
+    };
+  }, [tradeMonthly, rentMonthly]);
+
+  /**
+   * 거래 한 건씩 **그때까지의 최고가인지**와 **직전 거래 대비 얼마인지**.
+   *
+   * <p>목록은 최근 것이 위라 <b>아래(오래된 것)부터</b> 훑으며 최고가와 직전 금액을 들고 온다.
+   * 전월세는 <b>전세끼리만</b> 견준다 — 월세와 섞으면 보증금이 작은 월세가 "폭락"으로 보인다.
+   *
+   * <p><b>"신고가" 는 받아 둔 기록(최근 500건) 안에서라는 뜻이다.</b> 더 오래된 거래는 받지
+   * 않으므로 말풍선에 그 사실을 적는다 — 그냥 "신고가" 로만 두면 원천이 보증한 값으로 읽힌다.
+   */
+  const dealMarks = useMemo(() => {
+    const amountOf = (row) => {
+      if (mode === "trade") return Number(row.deal_amount) || 0;
+      // 전월세는 전세(월세 0)만 견준다
+      return Number(row.monthly_rent) > 0 ? 0 : Number(row.deposit) || 0;
+    };
+    const marks = new Array(dealRows.length).fill(null);
+    let best = 0;
+    let prev = 0;
+    for (let i = dealRows.length - 1; i >= 0; i -= 1) {
+      const amount = amountOf(dealRows[i]);
+      if (amount <= 0) continue;
+      marks[i] = {
+        high: best > 0 && amount > best,
+        diff: prev > 0 ? ((amount - prev) / prev) * 100 : null,
+      };
+      if (amount > best) best = amount;
+      prev = amount;
+    }
+    return marks;
+  }, [dealRows, mode]);
 
   /*
     거래 내역의 **몸통에 생긴 스크롤 막대 두께**를 재어 머리말 오른쪽에 같은 여백을 준다
@@ -369,6 +480,49 @@ function ComplexDetail({
             </span>
           </div>
 
+          {/*
+            **전세가율** — 매매·전월세를 엮어 "얼마를 들고 들어가야 하나"를 바로 보여 준다
+            (2026-12-09 사용자 요청). 두 표를 이미 받아 두고도 쓰지 않던 값이다. 매매와 전월세
+            어느 탭에서나 같은 자리에 둔다 — 탭을 옮겨 가며 머리로 나누게 할 이유가 없다.
+          */}
+          {gapInfo && (
+            <div style={gapBoxStyle}>
+              <div style={gapHeadStyle}>
+                <span style={gapTitleStyle}>
+                  전세가율
+                  {currentArea ? ` · ${currentArea.pyeong}평` : ""}
+                </span>
+                <span style={gapRatioStyle}>{Math.round((gapInfo.rent / gapInfo.trade) * 100)}%</span>
+              </div>
+              <div style={gapRowStyle}>
+                <span style={gapCellStyle}>
+                  <b style={gapCellValueStyle}>{formatManwonShort(gapInfo.trade)}</b>
+                  <span style={cellSubStyle}>매매 평균</span>
+                </span>
+                <span style={gapCellStyle}>
+                  <b style={{ ...gapCellValueStyle, color: colors.teal }}>
+                    {formatManwonShort(gapInfo.rent)}
+                  </b>
+                  <span style={cellSubStyle}>{gapInfo.converted ? "월세 환산 전세" : "전세 평균"}</span>
+                </span>
+                <span style={gapCellStyle}>
+                  <b style={{ ...gapCellValueStyle, color: colors.warn }}>
+                    {formatManwonShort(Math.max(0, gapInfo.trade - gapInfo.rent))}
+                  </b>
+                  <span style={cellSubStyle}>갭(차액)</span>
+                </span>
+              </div>
+              <p style={gapNoteStyle}>
+                {wholePeriod ? "전체 기간" : "고른 기간"}의 매매 {formatCount(gapInfo.tradeCount)}건 ·
+                {gapInfo.converted ? " 월세 " : " 전세 "}
+                {formatCount(gapInfo.rentCount)}건을 건수로 가중해 낸 평균입니다.
+                {gapInfo.converted
+                  ? " 전세 거래가 없어 월세를 전환율 연 5%로 환산했습니다."
+                  : ""}
+              </p>
+            </div>
+          )}
+
           <div style={chartBoxStyle}>
             {mode === "trade" ? (
               <TrendChart items={tradeMonthly} lineKey="avg_amount" lineLabel="평균 거래가" />
@@ -524,7 +678,10 @@ function ComplexDetail({
                         <td style={tdNumStyle}>{row.floor}</td>
                         <td style={tdNumStyle}>{Number(row.exclu_use_ar).toFixed(1)}</td>
                         {mode === "trade" ? (
-                          <td style={{ ...tdNumStyle, fontWeight: 600 }}>{formatManwon(row.deal_amount)}</td>
+                          <td style={{ ...tdNumStyle, fontWeight: 600 }}>
+                            {formatManwon(row.deal_amount)}
+                            <DealMark mark={dealMarks[idx]} />
+                          </td>
                         ) : (
                           <td style={tdNumStyle}>
                             <strong style={{ color: Number(row.monthly_rent) > 0 ? colors.text : colors.teal }}>
@@ -533,10 +690,17 @@ function ComplexDetail({
                                 ? ` / ${Number(row.monthly_rent).toLocaleString()}만`
                                 : ""}
                             </strong>
+                            {/* 월세는 보증금만 보면 전세보다 싸 보인다 — 전세로 환산한 값을 함께 적는다 */}
+                            {Number(row.monthly_rent) > 0 && (
+                              <span style={cellSubStyle} title="보증금 + 월세 × 12 ÷ 연 5%(가정)">
+                                전세로 치면 {formatManwonShort(toJeonseEquivalent(row.deposit, row.monthly_rent))}
+                              </span>
+                            )}
                             <span style={cellSubStyle}>
                               {Number(row.monthly_rent) > 0 ? "월세" : "전세"}
                               {row.contract_type ? ` · ${row.contract_type}` : ""}
                             </span>
+                            <DealMark mark={dealMarks[idx]} />
                           </td>
                         )}
                       </tr>
@@ -857,6 +1021,110 @@ const tdStyle = {
 const tdNumStyle = { ...tdStyle, textAlign: "right", fontWeight: 500 };
 
 const cellSubStyle = { display: "block", fontSize: "0.74rem", color: colors.textFaint, lineHeight: 1.35 };
+
+/**
+ * 거래 한 건에 붙는 표시 — <b>신고가</b>와 <b>직전 대비</b>.
+ *
+ * <p>거래 목록이 숫자 나열이라 "이게 비싼 건지 싼 건지" 가 보이지 않았다. 두 가지만 붙여도
+ * 흐름이 읽힌다. 색은 시장에서 쓰는 대로 <b>오름 빨강 · 내림 파랑</b>이다.
+ *
+ * <p>첫 거래(견줄 것이 없는 가장 오래된 한 건)에는 아무것도 붙이지 않는다 — 0% 로 적으면
+ * "변동 없음" 으로 읽힌다.
+ */
+function DealMark({ mark }) {
+  if (!mark || (!mark.high && mark.diff === null)) return null;
+  const rise = mark.diff !== null && mark.diff > 0;
+  return (
+    <span style={markRowStyle}>
+      {mark.high && (
+        <span style={highBadgeStyle} title="받아 둔 기록(최근 500건) 안에서 가장 높은 금액입니다">
+          신고가
+        </span>
+      )}
+      {mark.diff !== null && Math.abs(mark.diff) >= 0.05 && (
+        <span
+          style={{ ...diffBadgeStyle, color: rise ? colors.danger : colors.accent }}
+          title="같은 평형의 직전 거래와 견준 값입니다"
+        >
+          {rise ? "▲" : "▼"} {Math.abs(mark.diff).toFixed(1)}%
+        </span>
+      )}
+    </span>
+  );
+}
+
+const markRowStyle = {
+  display: "flex",
+  justifyContent: "flex-end",
+  alignItems: "center",
+  gap: "0.3rem",
+  marginTop: "0.15rem",
+};
+
+const highBadgeStyle = {
+  fontSize: "0.68rem",
+  fontWeight: 700,
+  color: colors.warn,
+  background: colors.warnSoft,
+  border: `1px solid ${colors.warnLine}`,
+  borderRadius: "999px",
+  padding: "0.02rem 0.32rem",
+  lineHeight: 1.5,
+  whiteSpace: "nowrap",
+};
+
+const diffBadgeStyle = { fontSize: "0.72rem", fontWeight: 600, whiteSpace: "nowrap" };
+
+/*
+  전세가율 상자(2026-12-09). 매매·전월세를 엮어 "갭" 을 보여 주는 자리다.
+  헤드라인(큰 금액) 바로 아래에 두어 **같은 평형의 두 금액이 위아래로 붙어 보이게** 한다.
+*/
+const gapBoxStyle = {
+  marginTop: "0.5rem",
+  padding: "0.55rem 0.7rem",
+  border: `1px solid ${colors.line}`,
+  borderRadius: "10px",
+  background: colors.raised,
+};
+
+const gapHeadStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  justifyContent: "space-between",
+  gap: "0.5rem",
+};
+
+const gapTitleStyle = { fontSize: "0.8rem", fontWeight: 600, color: colors.textSoft };
+
+const gapRatioStyle = {
+  fontSize: "1.25rem",
+  fontWeight: 700,
+  color: colors.text,
+  fontVariantNumeric: "tabular-nums",
+};
+
+const gapRowStyle = {
+  display: "flex",
+  gap: "0.5rem",
+  marginTop: "0.35rem",
+};
+
+/** 셋이 같은 너비로 나뉜다(`flex: 1` + `minWidth: 0` — 긴 금액이 칸을 밀지 않게). */
+const gapCellStyle = { flex: "1 1 0", minWidth: 0 };
+
+const gapCellValueStyle = {
+  display: "block",
+  fontSize: "0.92rem",
+  color: colors.text,
+  fontVariantNumeric: "tabular-nums",
+};
+
+const gapNoteStyle = {
+  margin: "0.4rem 0 0",
+  fontSize: "0.72rem",
+  color: colors.textFaint,
+  lineHeight: 1.45,
+};
 
 /*
   거래 내역 상자(2026-11-11 만듦, 2026-12-09 머리말·몸통 분리).
