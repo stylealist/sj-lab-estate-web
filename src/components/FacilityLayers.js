@@ -12,8 +12,9 @@ import iconPharmacy from "../assets/facility-icons/pharmacy.png";
 import iconHospital from "../assets/facility-icons/hospital.png";
 import iconOffice from "../assets/facility-icons/governmentOffice.png";
 import iconCctv from "../assets/facility-icons/cctv.png";
-/* 학교만 지도 서비스에 없던 그림이라 같은 크기(32px)·같은 톤으로 새로 그렸다(2026-12-09) */
+/* 학교·공원만 지도 서비스에 없던 그림이라 같은 크기(32px)·같은 톤으로 새로 그렸다(2026-12-09·12-10) */
 import iconSchool from "../assets/facility-icons/school.png";
+import iconPark from "../assets/facility-icons/park.png";
 
 /**
  * 지도 위 <b>주변시설 레이어 켜고 끄기</b>(2026-11-27 사용자 요청) — 배경지도·조건 아래.
@@ -153,6 +154,11 @@ export const FACILITY_KINDS = [
     모르는 서버(옛 배포)라면 숨기는 쪽이 맞다 — 눌러도 아무것도 안 나오는 단추보다 낫다.
   */
   { id: "school", label: "학교", img: iconSchool, needsServer: true },
+  /*
+    공원(2026-12-10). 학교와 같다 — 표가 나중에 생겼으므로 `needsServer` 를 달고 서버가
+    "쓸 수 있는 종류" 에 넣어 줄 때만 단추를 그린다. 누르면 공원명·구분·면적·놀이시설이 뜬다.
+  */
+  { id: "park", label: "공원", img: iconPark, needsServer: true },
 ];
 
 /* 조건과 **같은 폭·높이·테두리**로 맞춘다(폭은 `PinFilter` 가 가진 값 하나를 함께 쓴다). */
