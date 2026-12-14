@@ -12,9 +12,12 @@ import iconPharmacy from "../assets/facility-icons/pharmacy.png";
 import iconHospital from "../assets/facility-icons/hospital.png";
 import iconOffice from "../assets/facility-icons/governmentOffice.png";
 import iconCctv from "../assets/facility-icons/cctv.png";
-/* 학교·공원만 지도 서비스에 없던 그림이라 같은 크기(32px)·같은 톤으로 새로 그렸다(2026-12-09·12-10) */
+/* 지도 서비스에 없던 그림은 같은 크기(32px)·같은 톤으로 새로 그렸다(2026-12-09 ~ 12-10) */
 import iconSchool from "../assets/facility-icons/school.png";
 import iconPark from "../assets/facility-icons/park.png";
+import iconDaycare from "../assets/facility-icons/daycare.png";
+import iconLibrary from "../assets/facility-icons/library.png";
+import iconMarket from "../assets/facility-icons/market.png";
 
 /**
  * 지도 위 <b>주변시설 레이어 켜고 끄기</b>(2026-11-27 사용자 요청) — 배경지도·조건 아래.
@@ -63,8 +66,21 @@ function FacilityLayers({ kinds, onChange, counts, ready, zoomEnough, availableK
   const shown = Array.isArray(availableKinds)
     ? FACILITY_KINDS.filter((item) => availableKinds.indexOf(item.id) !== -1)
     : FACILITY_KINDS.filter((item) => !item.needsServer);
+  const groups = groupFacilityKinds(shown);
   const toggle = (id) =>
     onChange(on.indexOf(id) === -1 ? on.concat(id) : on.filter((one) => one !== id));
+  /*
+    묶음 토글: **하나라도 꺼져 있으면 전부 켜고**, 전부 켜져 있을 때만 끈다.
+    "일부 켜짐" 에서 끄는 쪽으로 가면 방금 켠 것이 사라져 눌린 느낌이 거꾸로 온다.
+  */
+  const toggleGroup = (ids) => {
+    const allOn = ids.every((id) => on.indexOf(id) !== -1);
+    if (allOn) {
+      onChange(on.filter((id) => ids.indexOf(id) === -1));
+      return;
+    }
+    onChange(on.concat(ids.filter((id) => on.indexOf(id) === -1)));
+  };
 
   return (
     <div style={open ? wrapOpenStyle : wrapStyle} ref={boxRef}>
@@ -96,22 +112,51 @@ function FacilityLayers({ kinds, onChange, counts, ready, zoomEnough, availableK
           </div>
 
           <div style={listStyle}>
-            {shown.map((item) => {
-              const checked = on.indexOf(item.id) !== -1;
-              const count = counts ? counts[item.id] : null;
+            {groups.map((group) => {
+              const ids = group.items.map((item) => item.id);
+              const onCount = ids.filter((id) => on.indexOf(id) !== -1).length;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  style={checked ? itemOnStyle : itemStyle}
-                  onClick={() => toggle(item.id)}
-                  aria-pressed={checked}
-                >
-                  <img src={item.img} alt="" style={iconStyle} draggable={false} />
-                  <span style={labelStyle}>{item.label}</span>
-                  {/* 켜 둔 것만 개수를 적는다 — 꺼 둔 종류는 셀 이유가 없다 */}
-                  {checked && count != null && <span style={numStyle}>{count}</span>}
-                </button>
+                <div key={group.id} style={groupStyle}>
+                  {/*
+                    묶음 이름이 곧 단추다 — 누르면 그 묶음을 통째로 켜고, 다 켜져 있으면 끈다.
+                    묶음 안에 종류가 하나뿐이면(교육·녹지) 머리말만 두고 단추 구실은 그대로 둔다.
+                  */}
+                  <button
+                    type="button"
+                    style={onCount > 0 ? groupHeadOnStyle : groupHeadStyle}
+                    onClick={() => toggleGroup(ids)}
+                    aria-pressed={onCount === ids.length}
+                    title={
+                      onCount === ids.length
+                        ? `${group.label} 전부 끄기`
+                        : `${group.label} 전부 켜기`
+                    }
+                  >
+                    <span>{group.label}</span>
+                    <span style={groupNumStyle}>
+                      {onCount > 0 ? `${onCount}/${ids.length}` : ids.length}
+                    </span>
+                  </button>
+
+                  {group.items.map((item) => {
+                    const checked = on.indexOf(item.id) !== -1;
+                    const count = counts ? counts[item.id] : null;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        style={checked ? itemOnStyle : itemStyle}
+                        onClick={() => toggle(item.id)}
+                        aria-pressed={checked}
+                      >
+                        <img src={item.img} alt="" style={iconStyle} draggable={false} />
+                        <span style={labelStyle}>{item.label}</span>
+                        {/* 켜 둔 것만 개수를 적는다 — 꺼 둔 종류는 셀 이유가 없다 */}
+                        {checked && count != null && <span style={numStyle}>{count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </div>
@@ -142,24 +187,70 @@ export default FacilityLayers;
   색은 단지 말풍선(남색·노랑·하늘·청록)과 겹치지 않는 쪽으로 골랐다.
 */
 export const FACILITY_KINDS = [
-  { id: "convenience_store", label: "편의점", img: iconConvenience },
-  { id: "bus_stop_info", label: "버스정류장", img: iconBus },
-  { id: "pharmacy", label: "약국", img: iconPharmacy },
-  { id: "hospital", label: "병원", img: iconHospital },
-  { id: "government_office", label: "관공서", img: iconOffice },
-  { id: "cctv_info", label: "CCTV", img: iconCctv },
+  { id: "bus_stop_info", label: "버스정류장", img: iconBus, group: "transit" },
+  /* CCTV 는 고속도로·국도 카메라라 생활 시설이 아니라 **교통**이다(누르면 영상이 나온다) */
+  { id: "cctv_info", label: "CCTV", img: iconCctv, group: "transit" },
+  { id: "hospital", label: "병원", img: iconHospital, group: "care" },
+  { id: "pharmacy", label: "약국", img: iconPharmacy, group: "care" },
   /*
     학교(2026-12-09). **표가 나중에 생겨 서버에 없을 수 있다** — 그래서 `needsServer` 를 달고,
     서버가 "쓸 수 있는 종류" 에 넣어 줄 때만 단추를 그린다(`availableKinds`).
     모르는 서버(옛 배포)라면 숨기는 쪽이 맞다 — 눌러도 아무것도 안 나오는 단추보다 낫다.
   */
-  { id: "school", label: "학교", img: iconSchool, needsServer: true },
+  { id: "school", label: "학교", img: iconSchool, group: "edu", needsServer: true },
+  /* 어린이집은 **초등학교 들어가기 전** 아이를 키우는 집의 1순위라 교육 묶음에 함께 둔다 */
+  { id: "daycare", label: "어린이집", img: iconDaycare, group: "edu", needsServer: true },
+  { id: "library", label: "도서관", img: iconLibrary, group: "edu", needsServer: true },
+  { id: "convenience_store", label: "편의점", img: iconConvenience, group: "life" },
+  { id: "government_office", label: "관공서", img: iconOffice, group: "life" },
+  /*
+    대형마트는 **전국을 아우르는 공개 데이터가 없어**(지자체마다 따로) 전통시장을 쓴다.
+    표가 나중에 생겼으므로 학교·공원과 같이 `needsServer` 를 단다.
+  */
+  { id: "market", label: "전통시장", img: iconMarket, group: "life", needsServer: true },
   /*
     공원(2026-12-10). 학교와 같다 — 표가 나중에 생겼으므로 `needsServer` 를 달고 서버가
     "쓸 수 있는 종류" 에 넣어 줄 때만 단추를 그린다. 누르면 공원명·구분·면적·놀이시설이 뜬다.
   */
-  { id: "park", label: "공원", img: iconPark, needsServer: true },
+  { id: "park", label: "공원", img: iconPark, group: "green", needsServer: true },
 ];
+
+/*
+  **묶음(카테고리)**(2026-12-10 사용자 요청). 종류가 8가지가 되자 한 줄로 늘어선 목록에서
+  무엇이 무엇인지 찾기 어려워졌다 — 집을 고르는 사람은 "교통이 어떤가" · "학군이 어떤가" 처럼
+  **묶음 단위로** 보기 때문이다.
+
+  <p><b>묶음 이름을 누르면 그 묶음을 통째로</b> 켜고 끈다. 하나하나 누르게 하면 교통을
+  보려고 단추를 두세 번 눌러야 한다.
+
+  <p><b>순서가 곧 화면 순서다.</b> 집을 고를 때 먼저 보는 것(교통 · 의료 · 학군)을 위에 둔다.
+  여기에 없는 묶음(`group` 이 안 달린 종류)은 맨 아래 "그 밖" 으로 모인다 — 새 종류를 넣다가
+  묶음을 빠뜨려도 **단추가 사라지지 않게** 하기 위한 대비다.
+*/
+export const FACILITY_GROUPS = [
+  { id: "transit", label: "교통" },
+  { id: "care", label: "의료" },
+  { id: "edu", label: "교육" },
+  { id: "life", label: "생활·편의" },
+  { id: "green", label: "녹지" },
+  { id: "etc", label: "그 밖" },
+];
+
+/** 보이는 종류를 묶음 순서대로 모은다. 빈 묶음은 아예 내놓지 않는다(머리말만 남으면 더 혼란하다). */
+export function groupFacilityKinds(items) {
+  const known = {};
+  FACILITY_GROUPS.forEach((group) => {
+    known[group.id] = [];
+  });
+  items.forEach((item) => {
+    const key = item.group && known[item.group] ? item.group : "etc";
+    known[key].push(item);
+  });
+  return FACILITY_GROUPS.filter((group) => known[group.id].length > 0).map((group) => ({
+    ...group,
+    items: known[group.id],
+  }));
+}
 
 /* 조건과 **같은 폭·높이·테두리**로 맞춘다(폭은 `PinFilter` 가 가진 값 하나를 함께 쓴다). */
 const wrapStyle = { position: "relative", display: "flex", justifyContent: "flex-end" };
@@ -247,7 +338,50 @@ const clearStyle = {
   padding: 0,
 };
 
-const listStyle = { display: "flex", flexDirection: "column", gap: "0.2rem" };
+/*
+  묶음이 생겨 목록이 길어졌다(8종류 + 머리말 5줄). **폰에서 화면을 넘지 않게** 높이를 묶고
+  그 안에서만 스크롤한다 — 넘치면 패널이 지도 밖으로 자라 아래쪽 종류를 누를 수 없다.
+*/
+const listStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.35rem",
+  /*
+    **종류를 늘릴 때마다 여기를 함께 올릴 것.** 24rem 은 8종류에 한 줄이 모자라 공원이
+    잘렸고(2026-12-10 실측), 11종류가 되자 28rem 에서 또 잘렸다 — 머리말 5줄까지
+    16줄이다. 큰 화면에서는 스크롤 없이 다 보이게 두고, 좁은 화면만 70vh 로 자른다.
+  */
+  maxHeight: "min(70vh, 40rem)",
+  overflowY: "auto",
+  // 스크롤이 생겼을 때 오른쪽 테두리에 글자가 닿지 않게
+  paddingRight: "0.15rem",
+};
+
+const groupStyle = { display: "flex", flexDirection: "column", gap: "0.2rem" };
+
+/* 머리말은 종류 단추보다 작고 조용하게 — 누를 수 있다는 것만 알 정도로 */
+const groupHeadStyle = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "0.4rem",
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "0.15rem 0.2rem 0.15rem 0.1rem",
+  border: "none",
+  background: "transparent",
+  color: colors.textFaint,
+  fontFamily: "inherit",
+  fontSize: "0.7rem",
+  fontWeight: 700,
+  letterSpacing: "0.02em",
+  textAlign: "left",
+  cursor: "pointer",
+};
+
+const groupHeadOnStyle = { ...groupHeadStyle, color: colors.accent };
+
+const groupNumStyle = { fontSize: "0.66rem", fontWeight: 600, fontVariantNumeric: "tabular-nums" };
 
 const itemStyle = {
   display: "flex",
