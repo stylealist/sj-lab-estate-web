@@ -369,7 +369,7 @@ ${STYLES}</style></head>
   <header class="band">
     <div class="band-in">
       <div>
-        <div class="kicker">sj-lab 부동산 실거래 · 임장 보고서</div>
+        <div class="kicker">sj-lab 임장 노트 · 임장 보고서</div>
         <h1>${esc(complex.aptNm || aptSeq)}</h1>
         <div class="meta">${esc(meta || "주소 정보 없음")}</div>
       </div>
@@ -385,7 +385,7 @@ ${STYLES}</style></head>
   </main>
 
   <footer>
-    <span>sj-lab 부동산 실거래에서 뽑았습니다</span>
+    <span>sj-lab 임장 노트에서 뽑았습니다</span>
     <span>${esc(aptSeq)}</span>
   </footer>
   </div>
@@ -457,7 +457,7 @@ export async function openVisitReportBundle({ entries }) {
 
   // 한 곳뿐이면 표지를 그리지 않는다 — 칸이 하나인 비교 표는 견줄 것이 없다
   const cover = parts.length < 2 ? "" : `
-  <h2>한눈에 견주기</h2>
+  <h2>한눈에 비교</h2>
   <div class="cmp-wrap">
   <table class="cmp">
     <thead><tr><th>항목</th>${parts
@@ -554,7 +554,7 @@ ${STYLES}</style></head>
   <header class="band">
     <div class="band-in">
       <div>
-        <div class="kicker">sj-lab 부동산 실거래 · 임장 보고서</div>
+        <div class="kicker">sj-lab 임장 노트 · 임장 보고서</div>
         <h1>${parts.length}개 단지</h1>
         <div class="meta">${parts
           .map((part) => esc(part.entry.complex.aptNm || part.entry.aptSeq))
@@ -573,7 +573,7 @@ ${STYLES}</style></head>
   </main>
 
   <footer>
-    <span>sj-lab 부동산 실거래에서 뽑았습니다</span>
+    <span>sj-lab 임장 노트에서 뽑았습니다</span>
     <span>${parts.length}개 단지</span>
   </footer>
   </div>

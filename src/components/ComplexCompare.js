@@ -330,7 +330,7 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
         <p style={noteStyle}>
           <b>평균 매매가</b>는 각 단지의 <b>대표 평형</b>(거래가 가장 많은 평형) 평균입니다 —
           단지 전체 평균은 평형이 섞여 비교할 수 없습니다. 평형이 다른 단지끼리는 숫자를 그대로
-          견주기 어렵다는 점을 염두에 두세요. 파란 칸은 그 줄에서 가장 좋은 값입니다.
+          비교하기 어렵다는 점을 염두에 두세요. 파란 칸은 그 줄에서 가장 좋은 값입니다.
         </p>
       </div>
     </div>,

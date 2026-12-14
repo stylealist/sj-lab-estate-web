@@ -11,12 +11,14 @@ import {
   formatCount,
   formatManwon,
   formatManwonShort,
+  fetchReview,
   formatYm,
   formatYmLong,
+  isLoggedIn,
 } from "../api";
 import TrendChart from "./TrendChart";
 import FavoriteBar from "./FavoriteBar";
-import VisitReview from "./VisitReview";
+import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -93,6 +95,54 @@ function ComplexDetail({
     setMemberBump((prev) => prev + 1);
     if (onMemberChanged) onMemberChanged();
   }, [onMemberChanged]);
+
+  /*
+    **내 임장 기록을 상세 맨 위에 적는다**(2026-12-15 사용자 요청). 종전에는 제목 줄의 📋 를
+    눌러 창을 열어야만 내가 매긴 점수가 보였다 — 가 본 곳인지조차 한눈에 알 수 없었다.
+
+    - **기록이 없으면 "아직 안 가 봤습니다" 를 적는다.** 칸을 통째로 숨기면 그런 기능이
+      있는 줄 모르고 지나간다(관심·목표가 단추와 같은 판단).
+    - 표가 없거나(`reviewReady === false`) 로그인하지 않았으면 **그리지 않는다** — 눌러도
+      아무 일이 없는 자리를 두지 않는다.
+    - 저장하면 `memberBump` 가 올라 **다시 읽는다.** 창에서 점수를 고치고 닫으면 이 칸도
+      따라 바뀌어야 한다.
+  */
+  const [myReview, setMyReview] = useState(null);
+  const [reviewOpenSignal, setReviewOpenSignal] = useState(0);
+  /* 실제로 매긴 항목만 — 안 매긴 것은 null 이라 "주차 -" 가 줄에 남지 않는다 */
+  const scoredItems = useMemo(
+    () =>
+      myReview
+        ? REVIEW_ITEMS.filter((item) => (!item.extra || reviewExtraReady) && myReview[item.key])
+        : [],
+    [myReview, reviewExtraReady],
+  );
+  const canReview = reviewReady && isLoggedIn();
+  useEffect(() => {
+    if (!canReview || !aptSeq) {
+      setMyReview(null);
+      return;
+    }
+    let alive = true;
+    fetchReview(aptSeq)
+      .then((data) => {
+        /*
+          **`saved` 로 판단한다**(2026-12-15 사용자 지적: "왜 임장기록을 기록하지않은곳도
+          임장 기록 수정하기로 나오는거야?"). 이 API 는 기록이 없어도 404 가 아니라
+          `{apt_seq, saved: false, files: []}` 를 돌려준다 — `apt_seq` 가 있는지로 보면
+          **가 본 적 없는 단지도 기록이 있는 것으로** 읽힌다. 임장 창(`VisitReview`)도
+          같은 값을 본다.
+        */
+        if (alive) setMyReview(data && data.saved ? data : null);
+      })
+      /* 이 칸이 없다고 상세가 멈추면 안 된다 — 조용히 비운다(주변 환경과 같은 규칙) */
+      .catch(() => {
+        if (alive) setMyReview(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [canReview, aptSeq, memberBump]);
 
   const [pyeong, setPyeong] = useState(null);
   const [mode, setMode] = useState("trade"); // trade | rent
@@ -396,6 +446,7 @@ function ComplexDetail({
             fileReady={reviewFileReady}
             extraReady={reviewExtraReady}
             onChanged={handleMemberChanged}
+            openSignal={reviewOpenSignal}
             /* 보고서 머리말에 넣을 값 — 여기서 이미 들고 있으므로 다시 묻지 않는다 */
             complex={{
               aptNm: (detail && detail.apt_nm) || aptNm,
@@ -416,6 +467,74 @@ function ComplexDetail({
           </button>
         </div>
       </div>
+
+      {/*
+        내 임장 기록 — **머리말 바로 아래 폭을 꽉 채운 띠**다(2026-12-15).
+
+        자리와 모양을 두 번 고쳤다. ① 본문 맨 위에 쌓은 상자 → 점수를 안 매긴 기록에서
+        빈 상자로 보였다 ② 같은 자리에 둥근 한 줄 → **바로 아래 평형 조각과 생김새가 같아
+        한 덩어리로 읽혔고 눈에 띄지 않았다**(사용자 지적: "지금도 아래 평수랑 겹쳐 그리고
+        ui가 눈에 띄지않아").
+
+        - **본문 밖으로 꺼낸다.** 본문 여백 안에 있는 한 조각들과 같은 줄로 보인다. 머리말과
+          본문 사이에 두고 **좌우 여백을 두지 않아**(둥근 모서리도 없다) 패널을 가로지르는
+          띠가 된다 — 패널 안의 어떤 조각과도 모양이 겹치지 않는다.
+        - **색은 별과 같은 노랑 계열**(`warnSoft`·`warnLine`). 평형 조각과 매매 단추가 파랑이라
+          파랑을 쓰면 또 섞인다. 단지 영역 배지(주황)는 머리말 **안**의 작은 배지라 자리가 다르다.
+        - 점수를 매긴 기록이면 노랑, 아직이면 **같은 자리에 조용한 띠**로 둔다. 자리를 비우지
+          않는 이유는 종전과 같다 — 없으면 그런 기능이 있는 줄도 모르고 지나간다.
+      */}
+      {canReview && (
+        <button
+          type="button"
+          style={myReview ? myReviewBandOnStyle : myReviewBandStyle}
+          onClick={() => setReviewOpenSignal((prev) => prev + 1)}
+          title={myReview ? "임장 기록 고치기" : "임장 기록 남기기"}
+        >
+          <span style={myReview ? myReviewMarkOnStyle : myReviewMarkStyle} aria-hidden="true">
+            📋
+          </span>
+          {myReview ? (
+            <>
+              {myReview.score_avg != null && (
+                <span style={myReviewAvgStyle}>
+                  <Stars value={Math.round(Number(myReview.score_avg))} size="0.74rem" />
+                  <b>{Number(myReview.score_avg).toFixed(1)}</b>
+                </span>
+              )}
+              {/*
+                안 매긴 항목은 빼고 적는다. 하나도 없으면(사진만 남긴 기록) 그 자리에
+                무엇이 들어 있는지를 적는다 — 비워 두면 눌러야 할 이유가 보이지 않는다.
+
+                **다녀온 날도 이 칸에 붙인다.** 오른쪽 끝(`myReviewTailStyle`)은 줄어들지
+                않으므로, 거기에 날짜까지 두면 좁은 화면에서 띠를 밀어낸다.
+              */}
+              <span style={myReviewTextStyle}>
+                {[
+                  scoredItems.length > 0
+                    ? scoredItems.map((item) => `${item.label} ${myReview[item.key]}`).join(" · ")
+                    : myReview.remark || "점수를 아직 매기지 않았습니다",
+                  myReview.visit_date ? `${myReview.visit_date} 다녀옴` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <span style={myReviewTailOnStyle}>임장 기록 수정하기 ›</span>
+            </>
+          ) : (
+            <>
+              {/*
+                **무엇을 누르는 단추인지 글로 적는다**(2026-12-15 사용자 요청). 종전에는
+                "점수를 남겨 두세요" 였는데, 이 띠를 눌러서 무엇을 하는지가 분명하지 않았다.
+              */}
+              <span style={myReviewTextWrapStyle}>
+                임장 기록을 하지 않았습니다. 클릭해서 진행해 주세요
+              </span>
+              <span style={myReviewTailStyle}>임장 기록하기 ›</span>
+            </>
+          )}
+        </button>
+      )}
 
       {error ? (
         <p style={errorStyle}>{error}</p>
@@ -999,6 +1118,87 @@ function formatMeters(m) {
   if (value >= 1000) return `${(value / 1000).toFixed(1)}km`;
   return `${value}m`;
 }
+
+/* ---------- 내 임장 기록 띠(2026-12-15) ----------
+   **머리말과 본문 사이를 가로지르는 띠**다. 좌우 여백도 둥근 모서리도 두지 않아
+   패널 안의 어떤 조각(평형 · 매매 단추 · 카드)과도 모양이 겹치지 않는다.
+   색은 별과 같은 노랑 — 파랑은 평형 · 매매 단추가 이미 쓰고 있다. */
+const myReviewBandStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.45rem",
+  width: "100%",
+  minWidth: 0,
+  textAlign: "left",
+  padding: "0.5rem 0.85rem",
+  border: "none",
+  borderBottom: `1px solid ${colors.line}`,
+  background: "rgba(148, 178, 232, 0.07)",
+  color: colors.textSoft,
+  cursor: "pointer",
+  font: "inherit",
+  lineHeight: 1.3,
+};
+
+const myReviewBandOnStyle = {
+  ...myReviewBandStyle,
+  background: colors.warnSoft,
+  borderBottom: `1px solid ${colors.warnLine}`,
+  color: colors.text,
+};
+
+/* 왼쪽 표식 — 머리말의 📋 단추와 같은 그림이라 "그 기록" 임이 이어진다 */
+const myReviewMarkStyle = {
+  flex: "0 0 auto",
+  fontSize: "0.82rem",
+  opacity: 0.55,
+};
+
+const myReviewMarkOnStyle = { ...myReviewMarkStyle, opacity: 1 };
+
+const myReviewAvgStyle = {
+  flex: "0 0 auto",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.25rem",
+  fontSize: "0.78rem",
+  fontWeight: 700,
+  color: colors.warn,
+};
+
+/* 가운데 칸만 줄어든다 — 넘치면 말줄임해 띠가 두 줄로 늘어나지 않게 한다 */
+const myReviewTextStyle = {
+  flex: "1 1 auto",
+  minWidth: 0,
+  fontSize: "0.76rem",
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+
+/*
+  기록이 없을 때의 안내만 **줄바꿈을 허용한다.** 글이 늘 같아 높이가 출렁일 일이 없고,
+  좁은 화면(폰 390px)에서는 한 줄에 다 들어가지 않아 말줄임하면 **무엇을 하라는 글인지가
+  잘린다**(실측). 기록이 있을 때는 내용이 단지마다 달라 종전대로 한 줄에서 말줄임한다.
+*/
+const myReviewTextWrapStyle = {
+  flex: "1 1 auto",
+  minWidth: 0,
+  fontSize: "0.76rem",
+  lineHeight: 1.35,
+};
+
+/* 오른쪽 끝은 **무엇을 하는 단추인지** 적는 자리다. 옅은 회색으로 두면 설명으로 읽혀
+   누를 수 있다는 것이 보이지 않으므로 강조색을 쓴다. 줄어들지 않게 둔다. */
+const myReviewTailStyle = {
+  flex: "0 0 auto",
+  fontSize: "0.73rem",
+  fontWeight: 700,
+  color: colors.accent,
+};
+
+/* 기록이 있을 때는 띠가 노랑이라 파랑이 겉돈다 — 같은 노랑으로 맞춘다 */
+const myReviewTailOnStyle = { ...myReviewTailStyle, color: colors.warn };
 
 const nearbyNoteStyle = { fontSize: "0.72rem", color: colors.textFaint };
 const nearbyGridStyle = { display: "flex", flexDirection: "column", gap: "0.2rem" };

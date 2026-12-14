@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   clearRecent,
   fetchFavorites,
@@ -72,7 +72,24 @@ function MyPage({
   const [onlyNew, setOnlyNew] = useState(false);
   // 임장 기록(2026-12-01 사용자 요청: "마이페이지에도 임장 탭이 있어서 나눠서 볼 수 있으면")
   const [reviews, setReviews] = useState([]);
+  /*
+    **기본 탭은 임장 기록이다**(2026-12-15 사용자 요청). 이 사이트가 하는 일이 가 본 집을
+    남기는 것인데, 기본이 관심 단지면 들어온 사람이 그 기능을 못 보고 지나간다.
+
+    **첫 값을 "review" 로 두지 않는다.** 기록 표가 없는 DB 가 정상적인 상태인데
+    (`reviewReady === false`), 그때는 임장 탭 단추도 본문도 그려지지 않아 **빈 화면**이 된다.
+    그래서 관심 단지로 시작해 두고, 쓸 수 있다는 것이 확인되면 **사용자가 아직 탭을 고르기
+    전일 때만** 한 번 옮긴다.
+  */
   const [tab, setTab] = useState("favorite");
+  const tabTouchedRef = useRef(false);
+  useEffect(() => {
+    if (reviewReady && !tabTouchedRef.current) setTab("review");
+  }, [reviewReady]);
+  const selectTab = (key) => {
+    tabTouchedRef.current = true;
+    setTab(key);
+  };
   // 나란히 비교할 단지(관심 단지 카드에서 고른다) — 2~4개
   const [picked, setPicked] = useState([]);
   const [comparing, setComparing] = useState(false);
@@ -298,19 +315,19 @@ function MyPage({
               종전에는 계정 이름이 머리말이라 "여기가 어디인지" 보다 "내가 누구인지" 가 먼저
               보였다 — 화면 이름이 먼저 와야 헤더의 단추와 이어 읽힌다.
             */}
-            <h1 style={titleStyle}>마이페이지</h1>
+            <h1 style={titleStyle}>내 임장 노트</h1>
             <p style={subTitleStyle}>
-              <b style={meNameStyle}>{(me && me.username) || "로그인 계정"}</b> 님의 관심 단지와
-              메모 · sj-lab 계정
+              <b style={meNameStyle}>{(me && me.username) || "로그인 계정"}</b> 님이 가 본 단지와
+              담아 둔 단지 · sj-lab 계정
             </p>
           </div>
         </div>
 
         <div style={statRowStyle}>
+          {reviewReady && <Stat label="가 본 단지" value={reviews.length} />}
           <Stat label="관심 단지" value={favorites.length} />
           <Stat label="메모" value={notes.length} />
           <Stat label="최근 본 단지" value={recent.length} />
-          {reviewReady && <Stat label="임장 기록" value={reviews.length} />}
           <Stat label="새 거래" value={newTotal} tone={newTotal > 0 ? "warn" : undefined} />
           {/* 목표가를 하나도 안 정했으면 칸을 만들지 않는다 — 늘 0 인 숫자는 자리만 먹는다 */}
           {targetReady && targetTotal > 0 && (
@@ -335,13 +352,14 @@ function MyPage({
 
       {/*
         **탭으로 나눠 본다**(2026-12-01 사용자 요청). 종전에는 관심 · 메모만 · 최근 본 단지가
-        한 장에 세로로 이어져, 임장 기록까지 더하면 아래로 한참 내려가야 했다. 기본은
-        관심 단지다 — 이 화면에 오는 가장 흔한 이유다.
+        한 장에 세로로 이어져, 임장 기록까지 더하면 아래로 한참 내려가야 했다. **기본은
+        임장 기록이다**(2026-12-15 사용자 요청) — 이 사이트가 하는 일이고, 관심 단지는
+        거기에 담기까지의 과정이다.
       */}
       <div style={tabRowStyle} role="tablist" aria-label="내 단지 보기">
         {[
-          ["favorite", "관심 단지", favorites.length],
           ...(reviewReady ? [["review", "임장 기록", reviews.length]] : []),
+          ["favorite", "관심 단지", favorites.length],
           ["note", "메모만", noteOnly.length],
           ["recent", "최근 본", recent.length],
         ].map(([key, text, count]) => (
@@ -351,7 +369,7 @@ function MyPage({
             role="tab"
             aria-selected={tab === key}
             style={tab === key ? tabOnStyle : tabStyle}
-            onClick={() => setTab(key)}
+            onClick={() => selectTab(key)}
           >
             {text}
             {count > 0 && <span style={tabCountStyle}>{count}</span>}

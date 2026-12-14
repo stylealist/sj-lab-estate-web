@@ -183,7 +183,7 @@ function TargetForm({
                 if (onMessage) onMessage(e.message || "카카오 연결을 시작하지 못했습니다.");
               });
             }}
-            title="카카오 동의 화면으로 갔다가 마이페이지로 돌아옵니다"
+            title="카카오 동의 화면으로 갔다가 내 임장 노트로 돌아옵니다"
           >
             💬 카카오톡으로도 받기
           </button>

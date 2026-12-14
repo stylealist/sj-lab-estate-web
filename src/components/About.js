@@ -29,17 +29,17 @@ function About({ meta, regionCount, logUrl }) {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6" />
           </svg>
-          <span>SJ-LAB 부동산 실거래</span>
+          <span>SJ-LAB 임장 노트</span>
         </div>
         <h2 style={heroTitleStyle}>
-          20년치 실거래를
+          집 보러 다닌 기록을
           <br />
-          한 화면에서 보도록
+          한곳에 모아 두도록
         </h2>
         <p style={heroLeadStyle}>
-          국토교통부가 공개하는 아파트 매매·전월세 실거래를 매일 받아 모아 두고, 지역과 기간을 골라
-          추세와 지역 순위를 보는 서비스입니다. 숫자를 직접 내려받아 엑셀로 맞춰 보지 않아도 되도록
-          만드는 것이 목표입니다.
+          집을 보러 다니다 보면 어디가 어땠는지 금세 섞입니다. 이 사이트는 가 본 단지를 그 자리에서
+          점수로 남기고 사진을 붙여 두었다가, 나중에 여러 곳을 나란히 놓고 비교하는 곳입니다. 시세와
+          주변 환경은 그 판단을 돕는 재료로 함께 붙여 두었습니다.
         </p>
         <div style={heroActionsStyle}>
           <a style={heroLinkStyle} href={logUrl} target="_blank" rel="noopener noreferrer">
@@ -109,9 +109,29 @@ function About({ meta, regionCount, logUrl }) {
 
       {/* 기능 */}
       <section style={cardStyle}>
-        <p style={eyebrowStyle}>이런 것을 볼 수 있습니다</p>
+        <p style={eyebrowStyle}>이런 것을 할 수 있습니다</p>
         <h3 style={h3Style}>지금 되는 기능</h3>
         <div style={featureGridStyle}>
+          <Feature
+            title="임장 체크리스트"
+            desc="가 본 단지에 교통·학군·소음·관리·주차를 별 다섯 개로 매기고 다녀온 날과 한 줄평을 남깁니다. 사진과 짧은 동영상도 함께 붙습니다."
+          />
+          <Feature
+            title="나란히 비교"
+            desc="담아 둔 단지 가운데 네 곳까지 한 창에 세웁니다. 가격 바로 아래에 내가 매긴 점수가 같은 줄로 서서 눈이 가로로 훑어집니다."
+          />
+          <Feature
+            title="보고서 한 장"
+            desc="고른 단지들을 한 장짜리 보고서로 뽑습니다. 점수·한 줄평·사진이 함께 들어가고 브라우저 인쇄로 PDF 저장까지 됩니다."
+          />
+          <Feature
+            title="관심 단지와 알림"
+            desc="담아 둔 단지에 목표가를 적어 두면 조건에 맞는 거래가 올라올 때 알려 줍니다. 카카오톡으로도 받을 수 있습니다."
+          />
+          <Feature
+            title="단지 주변 환경"
+            desc="초·중·고와 공원·어린이집·도서관·시장, 버스정류장·병원·약국까지 가장 가까운 곳의 이름과 거리를 적습니다. 지도에 켜서 점으로도 봅니다."
+          />
           <Feature
             title="월별 추세"
             desc="고른 지역·기간의 거래 건수(막대)와 평균 거래가(선)를 함께 봅니다. 그래프에 마우스를 올리면 그 달의 값이 보입니다."
@@ -145,7 +165,7 @@ function About({ meta, regionCount, logUrl }) {
         <h3 style={h3Style}>어떻게 만들었나</h3>
         <div style={techGridStyle}>
           <Tech name="화면" value="React 18 · Webpack" note="차트도 외부 라이브러리 없이 직접 그립니다" />
-          <Tech name="조회 서버" value="Python · FastAPI" note="읽기 전용으로만 데이터베이스에 붙습니다" />
+          <Tech name="조회 서버" value="Spring Boot" note="실거래는 읽기만 하고, 내 기록만 따로 씁니다" />
           <Tech name="수집 배치" value="Spring Boot" note="정해진 시간에 공공 API를 부릅니다" />
           <Tech name="데이터베이스" value="PostgreSQL" note="estate 스키마에 매매·전월세를 따로 둡니다" />
           <Tech name="입구" value="Spring Cloud Gateway · Eureka" note="주소 하나로 여러 서비스에 나눠 보냅니다" />
@@ -163,8 +183,13 @@ function About({ meta, regionCount, logUrl }) {
         <h3 style={h3Style}>지금 없는 것</h3>
         <ul style={limitListStyle}>
           <li style={limitItemStyle}>
-            <b>지도에 거래를 찍는 기능이 없습니다.</b> 원천 데이터에 좌표가 없어(지번·도로명만 있음)
-            주소를 좌표로 바꾸는 작업이 먼저 필요합니다.
+            <b>좌표를 못 받은 단지가 조금 남아 있습니다.</b> 원천 데이터에 좌표가 없어 주소로
+            따로 받아 왔는데, 철거된 재건축 단지와 깨진 지번은 끝내 찾지 못했습니다. 그 단지는
+            지도에 점이 찍히지 않고 검색으로만 들어갑니다.
+          </li>
+          <li style={limitItemStyle}>
+            <b>임장 일정을 미리 짜는 기능은 아직 없습니다.</b> 다녀온 뒤에 남기는 것까지만
+            되고, 토요일에 어디를 돌지 적어 두는 자리는 준비 중입니다.
           </li>
           <li style={limitItemStyle}>
             <b>오피스텔 · 빌라·다가구는 준비 중입니다.</b> 종류마다 공공 API가 따로 있고 항목도 달라

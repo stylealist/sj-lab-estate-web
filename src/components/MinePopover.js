@@ -125,7 +125,7 @@ function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onG
           <div style={headStyle}>
             <span style={headTitleStyle}>내 단지</span>
             <button type="button" style={linkStyle} onClick={onGoMyPage}>
-              마이페이지 →
+              내 임장 노트 →
             </button>
           </div>
 

@@ -410,7 +410,7 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
                   ? kakao.enabled !== false
                     ? "목표가에 닿으면 나와의 채팅으로 알려 드립니다."
                     : "연결은 돼 있지만 보내기가 꺼져 있습니다."
-                  : "마이페이지에서 연결하면 사이트에 들어오지 않아도 알 수 있습니다."}
+                  : "내 임장 노트에서 연결하면 사이트에 들어오지 않아도 알 수 있습니다."}
               </span>
             </p>
           )}

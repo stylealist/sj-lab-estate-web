@@ -77,8 +77,21 @@ function VisitReview({
   onChanged,
   // 보고서 머리말에 넣을 단지 정보 — 상세 화면이 이미 들고 있는 값을 그대로 받는다
   complex,
+  /*
+    **밖에서도 이 창을 열 수 있다**(2026-12-15). 단지 상세 맨 위의 "내 임장 기록" 칸을 누르면
+    열려야 하는데, 여는 상태는 이 안에 있다. 숫자를 받아 **올라갈 때만** 연다 —
+    참/거짓으로 받으면 닫은 뒤 다시 누를 때 값이 그대로라 열리지 않는다.
+  */
+  openSignal,
 }) {
   const [open, setOpen] = useState(false);
+  const openSignalRef = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal !== openSignalRef.current) {
+      openSignalRef.current = openSignal;
+      if (openSignal) setOpen(true);
+    }
+  }, [openSignal]);
   const [row, setRow] = useState(null);
   const [draft, setDraft] = useState(blankDraft);
   const [files, setFiles] = useState([]);

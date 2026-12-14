@@ -251,10 +251,10 @@ function Header({
             </span>
             <span style={logoTextStyle}>
               <span style={isPhone ? { ...logoTitleStyle, fontSize: "0.98rem" } : logoTitleStyle}>
-                SJ 부동산 실거래
+                SJ 임장 노트
               </span>
               {/* 영문 캡션은 폰에서 뺀다 — 뜻을 더하지 않으면서 자리를 먹는다 */}
-              {!isPhone && <span style={logoSubStyle}>Real Estate Transactions</span>}
+              {!isPhone && <span style={logoSubStyle}>Apartment Visit Notes</span>}
             </span>
           </button>
         </h1>
