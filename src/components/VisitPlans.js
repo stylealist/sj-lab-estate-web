@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { colors, ghostButton, hint, input, primaryButton } from "../theme";
 import DateCalendar, { describeYmd, todayYmd, toYmd } from "./DateCalendar";
+import Dropdown from "./Dropdown";
 
 /*
   임장 계획(2026-12-15).
@@ -395,37 +396,42 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
       <div style={pickedStyle}>
         <span style={pickedDateStyle}>{describeYmd(date)}</span>
         <span style={pickedWhenStyle}>{formatPlanDate(date)}</span>
-        <span style={quickWrapStyle}>
-          {quickDates().map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              style={date === item.ymd ? quickOnStyle : quickStyle}
-              onClick={() => setDate(item.ymd)}
-            >
-              {item.label}
-            </button>
-          ))}
+        {/*
+          **시간 고르개를 달력 위에 둔다.** 목록이 아래로 펼쳐지는데 아래쪽에 두면
+          창(세로 스크롤 상자) 밖으로 나가 잘린다. 여기서는 달력 위로 덮여 다 보인다.
+        */}
+        <span style={timeWrapStyle}>
+          <Dropdown
+            options={TIME_OPTIONS}
+            value={time}
+            onChange={setTime}
+            tone="dark"
+            ariaLabel="가 볼 시간"
+            /*
+              **`flex` 를 줘야 칸을 가득 채운다**(2026-12-15 사용자 지적: "시간 칸이 오른쪽에
+              붙어 있는 게 아니라 가운데 덩그러니 있다"). 어두운 변형은 헤더의 홀로 선
+              알약을 위해 `width: auto` 라 글자 폭만큼만 그려져, 오른쪽에 빈 자리가 남아
+              메모칸·저장 단추와 오른쪽 끝이 맞지 않았다.
+            */
+            style={{ flex: 1 }}
+          />
         </span>
       </div>
 
-      <DateCalendar value={date} onChange={setDate} />
+      <div style={quickWrapStyle}>
+        {quickDates().map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            style={date === item.ymd ? quickOnStyle : quickStyle}
+            onClick={() => setDate(item.ymd)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
 
-      <label style={fieldStyle}>
-        <span style={fieldLabelStyle}>시간 (선택)</span>
-        {/*
-          시간도 `<input type="time">` 을 쓰지 않는다 — 날짜와 같은 이유로 브라우저가 그리는
-          창이 뜬다. 30분 단위면 임장 약속에는 모자라지 않는다.
-        */}
-        <select style={selectStyle} value={time} onChange={(e) => setTime(e.target.value)}>
-          <option value="">시간 미정</option>
-          {TIME_SLOTS.map((slot) => (
-            <option key={slot} value={slot}>
-              {slot}
-            </option>
-          ))}
-        </select>
-      </label>
+      <DateCalendar value={date} onChange={setDate} />
 
       {/*
         가기 전에 적어 두는 것이다. 다녀온 느낌은 임장 기록에 적는다 — 여기에 또 두면
@@ -492,15 +498,22 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
   );
 }
 
-/** 30분 단위 06:00 ~ 22:30. 새벽·한밤 임장은 없다. */
-const TIME_SLOTS = (() => {
-  const slots = [];
+/*
+  30분 단위 06:00 ~ 22:30. 새벽·한밤 임장은 없다.
+
+  **`<select>` 를 쓰지 않는다**(저장소 규칙, 2026-10-28). `<select>` 가 펼치는 목록은
+  운영체제가 그려 윈도우 기본 회색 네모로 뜬다 — 달력을 직접 그린 것과 **같은 이유**다.
+  맨 앞은 "시간 미정"(빈 값)이다. 시간은 선택이고, 고른 뒤 무르는 길도 있어야 한다.
+*/
+const TIME_OPTIONS = (() => {
+  const options = [{ value: "", label: "시간 미정" }];
   for (let minutes = 6 * 60; minutes <= 22 * 60 + 30; minutes += 30) {
-    slots.push(
-      `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
-    );
+    const label = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(
+      minutes % 60,
+    ).padStart(2, "0")}`;
+    options.push({ value: label, label });
   }
-  return slots;
+  return options;
 })();
 
 /** 자주 고르는 날 세 가지. 달력을 넘기지 않고 한 번에 고르게 한다. */
@@ -824,7 +837,10 @@ const pickedWhenStyle = {
   fontWeight: 700,
 };
 
-const quickWrapStyle = { marginLeft: "auto", display: "inline-flex", gap: "0.25rem" };
+/* 시간 고르개 자리. 글자가 길지 않아 7rem 이면 "시간 미정" 도 줄바꿈 없이 들어간다 */
+const timeWrapStyle = { marginLeft: "auto", width: "7rem", flex: "0 0 auto", display: "flex" };
+
+const quickWrapStyle = { display: "flex", gap: "0.25rem" };
 
 const quickStyle = {
   padding: "0.18rem 0.5rem",
@@ -844,20 +860,6 @@ const quickOnStyle = {
   color: colors.accent,
   fontWeight: 700,
 };
-
-/*
-  고르개(`select`)의 **목록 창은 브라우저가 그린다**. `color-scheme: dark` 를 줘야 그
-  창이 어두운 색으로 뜬다 — 안 주면 흰 목록이 떠 달력만 고친 뜻이 없어진다.
-*/
-const selectStyle = {
-  ...input,
-  padding: "0.45rem 0.55rem",
-  fontSize: "0.82rem",
-  colorScheme: "dark",
-  cursor: "pointer",
-};
-
-const formRowStyle = { display: "flex", gap: "0.5rem", flexWrap: "wrap" };
 
 const fieldStyle = { display: "grid", gap: "0.22rem", flex: "1 1 8rem", minWidth: 0 };
 

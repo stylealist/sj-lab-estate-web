@@ -486,9 +486,17 @@ function EstateMap({
 
     const syncView = () => {
       const view = map.getView();
+      /*
+        **크기를 모를 때는 읽지 않는다**(2026-12-15). 지도를 만든 직후에는 `getSize()` 가
+        아직 없을 수 있는데, 그대로 넓이를 재면 엉뚱한 상자가 나오고 **그 상자로 핀을 한 번
+        받아 버린다.** 같은 질의는 다시 받지 않으므로 첫 화면만 핀이 비고, 지도를 조금
+        움직여야(=제대로 된 상자로 다시 물어야) 그제서야 핀이 뜬다.
+      */
+      const size = map.getSize();
+      if (!size || !size[0] || !size[1]) return;
       const nextZoom = view.getZoom();
       const center = view.getCenter();
-      const extent = view.calculateExtent(map.getSize());
+      const extent = view.calculateExtent(size);
       setZoom(nextZoom);
       setBbox(extent);
 
@@ -601,6 +609,13 @@ function EstateMap({
     mapRef.current = map;
     // 처음 한 번은 현재 뷰 상태를 그대로 읽어 조회를 시작한다(moveend 를 기다리지 않도록)
     syncView();
+    /*
+      **크기가 잡히면 한 번 더 읽는다.** 위의 첫 호출은 크기를 모르면 아무 일도 하지 않고
+      지나가므로, 그때 핀을 받을 기회가 사라진다. 패널을 접고 펴 지도 칸이 바뀔 때도 같다
+      (`change:size`). 같은 상자면 질의 키가 같아 다시 받지 않으므로 호출이 늘지 않는다.
+    */
+    map.once("rendercomplete", syncView);
+    map.on("change:size", syncView);
 
     /*
       진입 직후에는 단지가 보이는 줌을 유지한다.
@@ -639,6 +654,7 @@ function EstateMap({
     return () => {
       viewport.removeEventListener("wheel", swallowEarlyWheel, true);
       map.un("moveend", keepEntryZoom);
+      map.un("change:size", syncView);
       map.setTarget(undefined);
       mapRef.current = null;
     };
