@@ -141,6 +141,11 @@ function VisitReview({
     참/거짓으로 받으면 닫은 뒤 다시 누를 때 값이 그대로라 열리지 않는다.
   */
   openSignal,
+  /*
+    **글자를 함께 적을지**(2026-12-15). 단지 상세 머리말은 단추가 넷이라 아이콘만 두지만
+    (아래 주석), 임장 계획 줄은 옆이 모두 글자 단추라 아이콘만 두면 무엇인지 알기 어렵다.
+  */
+  label,
 }) {
   const [open, setOpen] = useState(false);
   const openSignalRef = useRef(openSignal);
@@ -345,7 +350,15 @@ function VisitReview({
     <div style={rootStyle} ref={rootRef}>
       <button
         type="button"
-        style={row || files.length > 0 ? buttonOnStyle : buttonStyle}
+        style={{
+          ...(row || files.length > 0 ? buttonOnStyle : buttonStyle),
+          /*
+            **글자를 달면 폭을 풀어 준다**(2026-12-15 사용자 지적: "버튼이 깨져서 나와").
+            이 단추는 아이콘만 두려고 폭이 28px 로 **고정**돼 있어, 글자를 넣으면 옆 단추
+            위로 삐져나온다.
+          */
+          ...(label ? { width: "auto", padding: "0 0.5rem" } : null),
+        }}
         onClick={() => setOpen((prev) => !prev)}
         title={
           avg != null || files.length > 0
@@ -366,6 +379,7 @@ function VisitReview({
         <span style={iconStyle} aria-hidden="true">
           📋
         </span>
+        {label && <span style={labelStyle}>{label}</span>}
         {(row || files.length > 0) && <span style={dotStyle} aria-hidden="true" />}
       </button>
 
@@ -745,6 +759,9 @@ function FileViewer({ aptSeq, file, canCaption, onCaption, onClose }) {
 // ── 스타일 ─────────────────────────────────────────────────────────────────
 
 const rootStyle = { position: "relative", display: "inline-flex", flexShrink: 0 };
+
+/* 아이콘 옆에 붙는 글자(임장 계획 줄에서만 쓴다) */
+const labelStyle = { marginLeft: "0.2rem", fontSize: "0.7rem", fontWeight: 700 };
 
 /* 관심·메모·목표가 단추와 **같은 모양**이다(같은 줄에 서므로 달라 보이면 안 된다). */
 const buttonStyle = {

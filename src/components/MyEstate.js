@@ -49,6 +49,8 @@ function MyEstate({
   propertyType,
   memberReady,
   reviewReady,
+  reviewFileReady,
+  reviewExtraReady,
   planReady,
   reloadKey,
   onSelectComplex,
@@ -203,6 +205,9 @@ function MyEstate({
       */}
       {view === "plan" && (
         <VisitPlans
+          reviewReady={reviewReady}
+          fileReady={reviewFileReady}
+          extraReady={reviewExtraReady}
           planReady={planReady}
           reloadKey={reloadKey}
           compact

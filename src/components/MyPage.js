@@ -59,6 +59,8 @@ function MyPage({
   memberReady,
   targetReady,
   reviewReady,
+  reviewFileReady,
+  reviewExtraReady,
   planReady,
   kakaoNotice,
   reloadKey,
@@ -515,6 +517,9 @@ function MyPage({
             </span>
           </div>
           <VisitPlans
+            reviewReady={reviewReady}
+            fileReady={reviewFileReady}
+            extraReady={reviewExtraReady}
             planReady={planReady}
             reloadKey={reloadKey}
             onSelectComplex={onSelectComplex}

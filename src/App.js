@@ -845,6 +845,8 @@ function App() {
             memberReady={memberReady}
             targetReady={targetReady}
             reviewReady={reviewReady}
+            reviewFileReady={reviewFileReady}
+            reviewExtraReady={reviewExtraReady}
             planReady={planReady}
             kakaoNotice={kakaoNotice}
             reloadKey={memberReload}
@@ -941,6 +943,8 @@ function App() {
                   propertyType={propertyType}
                   memberReady={memberReady}
                   reviewReady={reviewReady}
+                  reviewFileReady={reviewFileReady}
+                  reviewExtraReady={reviewExtraReady}
                   planReady={planReady}
                   reloadKey={memberReload}
                   onSelectComplex={handleSelectComplexFromSearch}

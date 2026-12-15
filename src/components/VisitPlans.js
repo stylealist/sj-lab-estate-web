@@ -13,6 +13,7 @@ import {
 import { colors, ghostButton, hint, input, primaryButton } from "../theme";
 import DateCalendar, { describeYmd, todayYmd, toYmd } from "./DateCalendar";
 import Dropdown from "./Dropdown";
+import VisitReview from "./VisitReview";
 
 /*
   임장 계획(2026-12-15).
@@ -67,6 +68,10 @@ const STATUS_LABEL = { PLANNED: "갈 예정", DONE: "다녀옴", CANCELED: "취�
  */
 function VisitPlans({
   planReady,
+  /* 점수 창을 **이 화면에서** 띄우므로 상세 화면과 같은 준비 상태가 필요하다 */
+  reviewReady,
+  fileReady,
+  extraReady,
   reloadKey,
   compact = false,
   onlyUpcoming = false,
@@ -192,6 +197,27 @@ function VisitPlans({
     });
   };
 
+  /*
+    줄마다 **그 단지의 점수 창**을 만들어 넘긴다. 이 조각은 단추와 창을 함께 들고 있어
+    (창은 `createPortal` 로 화면 가운데에 뜬다) 계획 목록을 떠나지 않고 적을 수 있다.
+    준비되지 않았으면(표가 없거나 로그인 전) **그 단추만 빠진다.**
+  */
+  const renderReview = (row) =>
+    reviewReady ? (
+      <VisitReview
+        propertyType={row.property_type || "apt"}
+        aptSeq={row.apt_seq}
+        reviewReady={reviewReady}
+        fileReady={fileReady}
+        extraReady={extraReady}
+        /* 기록을 저장하면 그날 계획이 다녀옴으로 바뀌므로 **목록을 다시 읽는다** */
+        onChanged={load}
+        complex={{ aptNm: row.apt_nm, umdNm: row.umd_nm }}
+        /* 옆이 모두 글자 단추라 아이콘만 두면 무엇인지 알기 어렵다 */
+        label="임장 기록하기"
+      />
+    ) : null;
+
   if (!planReady || !loggedIn) return null;
 
   return (
@@ -221,6 +247,7 @@ function VisitPlans({
                   : null
               }
               onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
+              review={renderReview(row)}
               onDone={() => changeStatus(row, "DONE")}
               onCancel={() => changeStatus(row, "CANCELED")}
               onDelete={() => removePlan(row)}
@@ -240,6 +267,7 @@ function VisitPlans({
                 compact={compact}
                 dim
                 onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
+                review={renderReview(row)}
                 onDone={
                   row.plan_status === "PLANNED"
                     ? () => changeStatus(row, "DONE")
@@ -260,63 +288,135 @@ function VisitPlans({
   );
 }
 
-function PlanRow({ row, compact, dim, notify, onOpen, onDone, onCancel, onRestore, onDelete }) {
+function PlanRow({
+  row,
+  compact,
+  dim,
+  notify,
+  onOpen,
+  review,
+  onDone,
+  onCancel,
+  onRestore,
+  onDelete,
+}) {
   const name = row.apt_nm || row.apt_seq;
   const when = formatPlanDate(row.plan_date);
   return (
     <li style={dim ? rowDimStyle : rowStyle}>
-      <span style={dim ? whenDimStyle : whenStyle}>
-        {when}
-        {row.plan_time && <b style={timeStyle}>{row.plan_time}</b>}
-      </span>
-      <button
-        type="button"
-        style={nameStyle}
-        onClick={onOpen || undefined}
-        disabled={!onOpen}
-        title={onOpen ? `${name} 열기` : name}
-      >
-        {name}
-        {row.umd_nm && <span style={umdStyle}>{row.umd_nm}</span>}
-      </button>
-      {row.plan_status !== "PLANNED" && (
-        <span style={row.plan_status === "DONE" ? doneTagStyle : cancelTagStyle}>
-          {STATUS_LABEL[row.plan_status]}
+      {/*
+        **한 줄에 다 넣지 않는다**(2026-12-15 사용자 지정). 언제 · 어디 · 무엇을 할지가
+        한 줄에 늘어서면 단추가 이름을 밀어낸다. 위는 그 계획이 무엇인지, 아래는 할 수
+        있는 일이다.
+      */}
+      <span style={headStyle}>
+        <span style={dim ? whenDimStyle : whenStyle}>
+          {when}
+          {row.plan_time && <b style={timeStyle}>{row.plan_time}</b>}
         </span>
-      )}
-      {/* 가기 전에 적어 둔 것. 좁은 자리에서는 줄이 길어지므로 접는다 */}
-      {!compact && row.memo && <span style={memoStyle}>{row.memo}</span>}
-      <span style={actionsStyle}>
-        {onDone && (
-          <button type="button" style={miniStyle} onClick={onDone} title="다녀온 것으로 표시">
-            다녀옴
-          </button>
-        )}
-        {onCancel && (
-          <button type="button" style={miniStyle} onClick={onCancel} title="이 일정 취소">
-            취소
-          </button>
-        )}
-        {onRestore && (
-          <button type="button" style={miniStyle} onClick={onRestore} title="갈 예정으로 되돌림">
-            되돌림
-          </button>
-        )}
-        <button type="button" style={miniStyle} onClick={onDelete} title="일정 지우기">
-          ✕
-        </button>
-      </span>
-      {notify && (
         <button
           type="button"
-          style={notify.on ? notifyOnStyle : notifyOffStyle}
-          aria-pressed={notify.on}
-          title={notify.on ? "임장 날 카카오톡으로 알려 드립니다" : "누르면 알림을 켭니다"}
-          onClick={notify.toggle}
+          style={nameStyle}
+          onClick={onOpen || undefined}
+          disabled={!onOpen}
+          title={onOpen ? `${name} 열기` : name}
         >
-          카카오톡 알림 {notify.on ? "켜짐" : "꺼짐"}
+          {name}
+          {row.umd_nm && <span style={umdStyle}>{row.umd_nm}</span>}
         </button>
+        {row.plan_status !== "PLANNED" && (
+          <span style={row.plan_status === "DONE" ? doneTagStyle : cancelTagStyle}>
+            {STATUS_LABEL[row.plan_status]}
+          </span>
+        )}
+        {/* 가기 전에 적어 둔 것. 좁은 자리에서는 줄이 길어지므로 접는다 */}
+      </span>
+
+      {/*
+        **임장 포인트는 단지 이름 바로 아래 한 줄로 둔다**(2026-12-15 사용자 지정:
+        "뜬금없는 위치에 나온다"). 단추 사이에 끼우면 **어느 단추에 딸린 글인지** 로
+        읽힌다. 이 글은 그 계획이 무엇인지에 딸린 것이라 **위 칸(언제 · 어디) 쪽**에
+        붙는다. 적어 둔 글이므로 **테두리는 두르지 않는다.**
+      */}
+      {!compact && row.memo && (
+        <span style={memoStyle}>
+          <b style={memoTagStyle}>임장 포인트</b>
+          {/* 이름과 적어 둔 글 사이를 가운뎃점으로 끊는다 — 붙여 두면 한 문장으로 읽힌다 */}
+          <span style={memoDotStyle}>·</span>
+          {row.memo}
+        </span>
       )}
+
+      <span style={actionsStyle}>
+        {/*
+          **왼쪽은 하는 일, 오른쪽은 정리다**(2026-12-15 사용자 지정). 가서 보고 적는 일과
+          계획을 접거나 지우는 일을 섞어 두면 어느 것이 되돌릴 수 없는 일인지 알 수 없다.
+
+          **이동과 기록도 가른다.** 이동은 지도에서 그 단지를 보는 것이고, 기록은 가 보고
+          느낀 점을 적는 것이다. 기록 창은 **이 자리에서** 뜬다(단지로 가지 않는다).
+        */}
+        <span style={actionGroupStyle}>
+          {onOpen && (
+            <button type="button" style={miniStyle} onClick={onOpen} title="지도에서 이 단지를 봅니다">
+              해당 단지로 이동
+            </button>
+          )}
+          {review}
+          {onDone && (
+            <button type="button" style={doneButtonStyle} onClick={onDone} title="다녀온 것으로 표시합니다">
+              다녀옴
+            </button>
+          )}
+          {onRestore && (
+            <button type="button" style={miniStyle} onClick={onRestore} title="갈 예정으로 되돌립니다">
+              되돌림
+            </button>
+          )}
+          {/*
+            **알림은 같은 줄에 알약으로 둔다**(2026-12-15). 줄마다 가로로 꽉 찬 띠를 하나씩
+            더 두니 계획이 셋만 돼도 화면이 띠로 덮였다. 켜고 끄는 단추라 다른 단추와 같은
+            자리에 있는 것이 맞다.
+          */}
+          {notify && (
+            <button
+              type="button"
+              style={notify.on ? notifyOnStyle : notifyOffStyle}
+              aria-pressed={notify.on}
+              title={notify.on ? "임장 날 카카오톡으로 알려 드립니다" : "누르면 알림을 켭니다"}
+              onClick={notify.toggle}
+            >
+              {notify.on ? "🔔 카카오톡 알림 켜짐" : "🔕 카카오톡 알림 꺼짐"}
+            </button>
+          )}
+        </span>
+        <span style={actionGroupEndStyle}>
+          {/*
+            **취소와 삭제는 다른 일이다**(2026-12-15 사용자 지적: "취소하고 x하고 왜 둘 다
+            있는지 모르겠어"). 취소는 **못 간 날로 남기는 것**이고(지난 일정에 남아 되돌릴
+            수 있다), 삭제는 **그 계획을 아예 없애는 것**이다. ✕ 로 두면 무엇을 지우는지
+            보이지 않아 글자로 적는다.
+          */}
+          {onCancel && (
+            <button
+              type="button"
+              style={quietStyle}
+              onClick={onCancel}
+              title="못 가게 됐을 때 — 지난 일정에 남고 되돌릴 수 있습니다"
+            >
+              일정 취소
+            </button>
+          )}
+          <button
+            type="button"
+            style={deleteStyle}
+            onClick={onDelete}
+            title="이 계획을 아예 지웁니다 (되돌릴 수 없습니다)"
+          >
+            삭제
+          </button>
+        </span>
+      </span>
+
     </li>
   );
 }
@@ -434,11 +534,12 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
       <DateCalendar value={date} onChange={setDate} />
 
       {/*
-        가기 전에 적어 두는 것이다. 다녀온 느낌은 임장 기록에 적는다 — 여기에 또 두면
-        어디에 적었는지 헷갈린다.
+        **임장 포인트** — 가기 전에 "이것만은 보고 오자" 를 적어 두는 칸이다(2026-12-15
+        사용자 지정, 종전 이름 "가서 볼 것"). 다녀온 느낌은 임장 기록에 적는다 — 여기에
+        또 두면 어디에 적었는지 헷갈린다.
       */}
       <label style={fieldStyle}>
-        <span style={fieldLabelStyle}>가서 볼 것 (선택)</span>
+        <span style={fieldLabelStyle}>임장 포인트 (선택)</span>
         <input
           type="text"
           value={memo}
@@ -664,9 +765,9 @@ const listStyle = { listStyle: "none", margin: 0, padding: 0, display: "grid", g
 
 const rowStyle = {
   display: "flex",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: "0.5rem",
+  flexDirection: "column",
+  alignItems: "stretch",
+  gap: "0.4rem",
   minWidth: 0,
   padding: "0.4rem 0.6rem",
   borderRadius: "8px",
@@ -676,16 +777,21 @@ const rowStyle = {
 };
 
 const notifyOnStyle = {
-  flex: "1 0 100%",
-  padding: "0.28rem 0.5rem",
-  borderRadius: "8px",
+  /*
+    **늘어나지 않게 둔다**(2026-12-15 사용자 지적: "UI 가 다 깨져서 나와"). 종전에는
+    `flex: 1 0 100%`(가로로 꽉 찬 띠)였는데, 줄을 위아래로 쌓도록 바꾸면서 그 값의 뜻이
+    **세로로 늘어나라**로 뒤집혀 알림 줄이 부풀어 아래 줄을 덮었다.
+  */
+  flex: "0 0 auto",
+  padding: "0.18rem 0.5rem",
+  borderRadius: "999px",
   border: `1px solid ${colors.teal}`,
   background: colors.tealSoft,
   color: colors.teal,
-  fontSize: "0.72rem",
+  fontSize: "0.7rem",
   fontWeight: 700,
   fontFamily: "inherit",
-  textAlign: "left",
+  whiteSpace: "nowrap",
   cursor: "pointer",
 };
 
@@ -734,10 +840,22 @@ const nameStyle = {
 
 const umdStyle = { marginLeft: "0.35rem", fontSize: "0.72rem", fontWeight: 400, color: colors.textFaint };
 
+/** 이름과 글을 끊는 가운뎃점 */
+const memoDotStyle = { margin: "0 0.3rem", color: colors.textFaint };
+
+/** 메모 앞에 붙는 이름 — 단추가 아니므로 테두리를 두르지 않는다 */
+const memoTagStyle = {
+  fontSize: "0.68rem",
+  fontWeight: 700,
+  color: colors.textFaint,
+};
+
 const memoStyle = {
-  flex: "0 1 auto",
+  /* 제 줄을 쓰되 **왼쪽 끝에서 시작**한다 — 날짜 · 단지 이름과 같은 선이다 */
+  display: "block",
   minWidth: 0,
-  fontSize: "0.72rem",
+  marginTop: "-0.1rem",
+  fontSize: "0.73rem",
   color: colors.textSoft,
   whiteSpace: "nowrap",
   overflow: "hidden",
@@ -753,13 +871,67 @@ const doneTagStyle = {
 
 const cancelTagStyle = { ...doneTagStyle, color: colors.textFaint };
 
-const actionsStyle = { flex: "0 0 auto", display: "inline-flex", gap: "0.2rem" };
+/** 첫 줄 — 언제 · 어디. 좁아지면 접힌다. */
+const headStyle = {
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: "0.5rem",
+  minWidth: 0,
+};
+
+/** 둘째 줄 — 왼쪽은 하는 일, 오른쪽은 정리. 좁으면 아래로 접힌다. */
+const actionsStyle = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  flexWrap: "wrap",
+  gap: "0.3rem",
+};
+const actionGroupStyle = { display: "inline-flex", alignItems: "center", gap: "0.25rem", flexWrap: "wrap" };
+const actionGroupEndStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.25rem",
+  marginLeft: "auto",
+  flex: "0 0 auto",
+};
 
 const miniStyle = {
   ...ghostButton,
-  padding: "0.12rem 0.38rem",
-  borderRadius: "6px",
+  padding: "0.18rem 0.5rem",
+  borderRadius: "999px",
+  fontSize: "0.72rem",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raised,
+};
+
+/** 다녀옴 — 계획을 끝맺는 손잡이라 한 단 또렷하다 */
+const doneButtonStyle = {
+  ...miniStyle,
+  border: `1px solid ${colors.accentBar}`,
+  background: colors.accentSoft,
+  color: colors.accent,
+  fontWeight: 700,
+};
+
+/*
+  정리 쪽 — **테두리는 두고 색만 죽인다**(2026-12-15 사용자 지정). 테두리가 없으면
+  눌리는 자리인지 글자인지 구분되지 않는다. 하는 일 쪽보다 조용하면 된다.
+*/
+const quietStyle = {
+  ...ghostButton,
+  padding: "0.18rem 0.5rem",
+  borderRadius: "999px",
   fontSize: "0.7rem",
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textFaint,
+};
+const deleteStyle = {
+  ...quietStyle,
+  border: `1px solid ${colors.dangerLine}`,
+  color: colors.danger,
 };
 
 const pastHeadStyle = {
