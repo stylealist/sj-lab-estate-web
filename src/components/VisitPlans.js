@@ -6,6 +6,7 @@ import {
   fetchPlans,
   isLoggedIn,
   savePlan,
+  setPlanNotify,
   startKakaoLink,
   updatePlanStatus,
 } from "../api";
@@ -72,9 +73,13 @@ function VisitPlans({
   onChanged,
 }) {
   const [items, setItems] = useState([]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const [kakao, setKakao] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const loggedIn = isLoggedIn();
+  const kakaoReady = Boolean(kakao && kakao.ready && kakao.visit_notify_ready);
 
   const load = useCallback(() => {
     if (!planReady || !loggedIn) return;
@@ -87,6 +92,19 @@ function VisitPlans({
   }, [planReady, loggedIn, onlyUpcoming]);
 
   useEffect(load, [load, reloadKey]);
+
+  useEffect(() => {
+    if (!loggedIn) return undefined;
+    let alive = true;
+    fetchKakaoStatus()
+      .then((data) => {
+        if (alive) setKakao(data || null);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [loggedIn, reloadKey]);
 
   /*
     **갈 예정과 지난 것을 나눈다.** 한 줄로 이어 놓으면 다녀온 계획이 쌓일수록 "다음에
@@ -102,20 +120,83 @@ function VisitPlans({
     return [live, old];
   }, [items]);
 
-  const act = (promise) =>
+  /*
+    다녀옴·취소·되돌림·지우기는 그 줄만 바꾼다. 목록을 다시 받으면 "불러오는 중" 이
+    위에 생겼다가 사라져 일정이 위아래로 움직인다. 위 숫자만 onChanged 로 다시 센다.
+  */
+  const replaceItems = (next, promise) => {
+    setError("");
+    let previous = [];
+    setItems((prev) => {
+      previous = prev;
+      return next(prev);
+    });
     promise
       .then(() => {
-        load();
-        if (onChanged) onChanged();
+        if (!onChanged) return;
+        const live = itemsRef.current.filter(
+          (row) => row.plan_status === "PLANNED" && !isPast(row.plan_date)
+        ).length;
+        onChanged(live);
       })
-      .catch((e) => setError(e.message || "바꾸지 못했습니다."));
+      .catch((e) => {
+        setItems(previous);
+        setError(e.message || "바꾸지 못했습니다.");
+      });
+  };
+
+  const changeStatus = (row, status) =>
+    replaceItems(
+      (prev) =>
+        prev.map((item) =>
+          item.plan_id === row.plan_id ? { ...item, plan_status: status } : item
+        ),
+      updatePlanStatus(row.plan_id, status)
+    );
+
+  const removePlan = (row) =>
+    replaceItems(
+      (prev) => prev.filter((item) => item.plan_id !== row.plan_id),
+      deletePlan(row.plan_id)
+    );
+
+  /*
+    알림만 바꿀 때는 목록을 다시 받지 않는다. 받으면 "불러오는 중" 이 위에 생겼다가
+    사라져 일정이 위아래로 움직인다. 갈 예정 개수도 그대로라 위 요약도 다시 세지 않는다.
+  */
+  const toggleNotify = (row) => {
+    const next = row.notify_kakao !== true;
+    if (next && kakao && !kakao.linked) {
+      setError("");
+      startKakaoLink().catch((e) =>
+        setError(e.message || "카카오 연결을 시작하지 못했습니다.")
+      );
+      return;
+    }
+    setError("");
+    setItems((prev) =>
+      prev.map((item) =>
+        item.plan_id === row.plan_id ? { ...item, notify_kakao: next } : item
+      )
+    );
+    setPlanNotify(row.plan_id, next).catch((e) => {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.plan_id === row.plan_id
+            ? { ...item, notify_kakao: row.notify_kakao === true }
+            : item
+        )
+      );
+      setError(e.message || "바꾸지 못했습니다.");
+    });
+  };
 
   if (!planReady || !loggedIn) return null;
 
   return (
     <div>
       {error && <div style={errorStyle}>{error}</div>}
-      {loading && <div style={hint}>불러오는 중…</div>}
+      {loading && items.length === 0 && <div style={hint}>불러오는 중…</div>}
 
       {upcoming.length === 0 && past.length === 0 && !loading && (
         <p style={emptyStyle}>
@@ -130,10 +211,18 @@ function VisitPlans({
               key={row.plan_id}
               row={row}
               compact={compact}
+              notify={
+                kakaoReady
+                  ? {
+                      on: row.notify_kakao === true,
+                      toggle: () => toggleNotify(row),
+                    }
+                  : null
+              }
               onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
-              onDone={() => act(updatePlanStatus(row.plan_id, "DONE"))}
-              onCancel={() => act(updatePlanStatus(row.plan_id, "CANCELED"))}
-              onDelete={() => act(deletePlan(row.plan_id))}
+              onDone={() => changeStatus(row, "DONE")}
+              onCancel={() => changeStatus(row, "CANCELED")}
+              onDelete={() => removePlan(row)}
             />
           ))}
         </ul>
@@ -152,15 +241,15 @@ function VisitPlans({
                 onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
                 onDone={
                   row.plan_status === "PLANNED"
-                    ? () => act(updatePlanStatus(row.plan_id, "DONE"))
+                    ? () => changeStatus(row, "DONE")
                     : null
                 }
                 onRestore={
                   row.plan_status === "PLANNED"
                     ? null
-                    : () => act(updatePlanStatus(row.plan_id, "PLANNED"))
+                    : () => changeStatus(row, "PLANNED")
                 }
-                onDelete={() => act(deletePlan(row.plan_id))}
+                onDelete={() => removePlan(row)}
               />
             ))}
           </ul>
@@ -170,7 +259,7 @@ function VisitPlans({
   );
 }
 
-function PlanRow({ row, compact, dim, onOpen, onDone, onCancel, onRestore, onDelete }) {
+function PlanRow({ row, compact, dim, notify, onOpen, onDone, onCancel, onRestore, onDelete }) {
   const name = row.apt_nm || row.apt_seq;
   const when = formatPlanDate(row.plan_date);
   return (
@@ -216,6 +305,17 @@ function PlanRow({ row, compact, dim, onOpen, onDone, onCancel, onRestore, onDel
           ✕
         </button>
       </span>
+      {notify && (
+        <button
+          type="button"
+          style={notify.on ? notifyOnStyle : notifyOffStyle}
+          aria-pressed={notify.on}
+          title={notify.on ? "임장 날 카카오톡으로 알려 드립니다" : "누르면 알림을 켭니다"}
+          onClick={notify.toggle}
+        >
+          카카오톡 알림 {notify.on ? "켜짐" : "꺼짐"}
+        </button>
+      )}
     </li>
   );
 }
@@ -552,6 +652,7 @@ const listStyle = { listStyle: "none", margin: 0, padding: 0, display: "grid", g
 const rowStyle = {
   display: "flex",
   alignItems: "center",
+  flexWrap: "wrap",
   gap: "0.5rem",
   minWidth: 0,
   padding: "0.4rem 0.6rem",
@@ -559,6 +660,27 @@ const rowStyle = {
   border: `1px solid ${colors.line}`,
   background: colors.raised,
   lineHeight: 1.3,
+};
+
+const notifyOnStyle = {
+  flex: "1 0 100%",
+  padding: "0.28rem 0.5rem",
+  borderRadius: "8px",
+  border: `1px solid ${colors.teal}`,
+  background: colors.tealSoft,
+  color: colors.teal,
+  fontSize: "0.72rem",
+  fontWeight: 700,
+  fontFamily: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+};
+
+const notifyOffStyle = {
+  ...notifyOnStyle,
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textFaint,
 };
 
 /* 지난 일정은 **지우지 않고 가라앉힌다** — 언제 다녀왔는지가 기록이다 */

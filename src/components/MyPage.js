@@ -134,11 +134,13 @@ function MyPage({
 
   useEffect(load, [load, reloadKey]);
 
-  /* 계획을 바꾸면 요약 숫자도 다시 센다(목록은 `VisitPlans` 가 스스로 다시 읽는다) */
-  const handlePlanChanged = useCallback(() => {
-    load();
-    if (onChanged) onChanged();
-  }, [load, onChanged]);
+  /*
+    계획을 바꾸면 갈 예정 개수만 맞춘다. 화면 전체를 다시 받으면 "불러오는 중" 이
+    탭 위에 생겼다가 사라져 일정이 위아래로 움직인다. 숫자는 목록이 넘겨 준다.
+  */
+  const handlePlanChanged = useCallback((count) => {
+    if (typeof count === "number") setPlanCount(count);
+  }, []);
 
   const newCountOf = (row) =>
     (Number(row.trade_new_count) || 0) + (Number(row.rent_new_count) || 0);
@@ -364,7 +366,7 @@ function MyPage({
       </section>
 
       {error && <div style={errorStyle}>{error}</div>}
-      {loading && <div style={hintStyle}>불러오는 중…</div>}
+      {loading && !me && <div style={hintStyle}>불러오는 중…</div>}
 
       {/*
         카카오톡 알림은 **관심 단지 목록 위**에 둔다. 목록 아래에 두면 단지를 많이 담은 뒤에는

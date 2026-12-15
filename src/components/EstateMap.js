@@ -59,6 +59,24 @@ function levelForZoom(zoom) {
 /** 이 줌보다 당기면 단지 핀을 받는다. 더 멀리서 받으면 라벨이 수천 개 겹친다. */
 const PIN_ZOOM = 13;
 
+/*
+  처음 화면은 핀이 뜨는 선보다 한 단계 당긴다.
+
+  13에 딱 붙여 두면 진입 직후 휠이 한 칸만 밀려도 줌이 12가 되고 단지가 통째로
+  사라진다. 그때는 "데이터가 없다"로 읽힌다. 14에서 한 칸 밀리면 13이라 단지는 남는다.
+*/
+const INITIAL_ZOOM = PIN_ZOOM + 1;
+
+/** 부동소수로 12.999 가 되는 경우를 핀이 있는 쪽으로 본다. */
+const PIN_ZOOM_SLACK = 0.05;
+
+/** 진입 직후 이 시간 동안은 핀이 사라지는 줌으로 내려가지 않게 되돌린다. */
+const ENTRY_ZOOM_GUARD_MS = 1200;
+
+function showsApartmentZoom(zoom) {
+  return typeof zoom === "number" && zoom >= PIN_ZOOM - PIN_ZOOM_SLACK;
+}
+
 /** 토스트가 머무는 시간(ms). 한 문장을 읽고 버튼을 누를 수 있을 만큼은 둔다. */
 const PIN_TOAST_MS = 5000;
 
@@ -187,7 +205,7 @@ function EstateMap({
   const [activeSido, setActiveSido] = useState("11");
   const [activeSgg, setActiveSgg] = useState("11680");
   const [bbox, setBbox] = useState(null);
-  const [zoom, setZoom] = useState(13);
+  const [zoom, setZoom] = useState(INITIAL_ZOOM);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [hovered, setHovered] = useState(null);
@@ -448,8 +466,13 @@ function EstateMap({
         facilityLayer,
         pinLayer,
       ],
-      // 기본 위치는 화면 기본 지역(서울 강남구)에 맞춘다
-      view: new View({ center: fromLonLat([127.047, 37.5172]), zoom: 13, minZoom: 6, maxZoom: 18 }),
+      // 기본 위치는 화면 기본 지역(서울 강남구). 줌은 단지가 보이는 14에서 시작한다.
+      view: new View({
+        center: fromLonLat([127.047, 37.5172]),
+        zoom: INITIAL_ZOOM,
+        minZoom: 6,
+        maxZoom: 18,
+      }),
       /*
         기본 단추 중 **회전 되돌리기(ol-rotate)는 뺀다**(2026-11-25 사용자 지적).
         이 지도는 회전시킬 수단이 없어 그 단추는 언제나 아무 일도 하지 않는데, 왼쪽 패널을
@@ -579,7 +602,43 @@ function EstateMap({
     // 처음 한 번은 현재 뷰 상태를 그대로 읽어 조회를 시작한다(moveend 를 기다리지 않도록)
     syncView();
 
+    /*
+      진입 직후에는 단지가 보이는 줌을 유지한다.
+
+      지도를 만드는 순간 휠 이벤트가 한 번 들어오거나, 크기가 0이었다가 잡히면서
+      뷰가 멀어지면 첫 화면만 단지가 없다. 그 짧은 동안은 휠을 삼키고, 줌이
+      핀 선 아래로 내려가면 처음 줌으로 되돌린다. 이후에는 사용자가 멀게 본 것을 존중한다.
+    */
+    const bornAt = Date.now();
+    const viewport = map.getViewport();
+    const swallowEarlyWheel = (event) => {
+      if (Date.now() - bornAt > ENTRY_ZOOM_GUARD_MS) {
+        viewport.removeEventListener("wheel", swallowEarlyWheel, true);
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    viewport.addEventListener("wheel", swallowEarlyWheel, { capture: true, passive: false });
+
+    let correctingZoom = false;
+    const keepEntryZoom = () => {
+      if (Date.now() - bornAt > ENTRY_ZOOM_GUARD_MS) {
+        map.un("moveend", keepEntryZoom);
+        return;
+      }
+      if (correctingZoom) return;
+      const current = map.getView().getZoom();
+      if (showsApartmentZoom(current)) return;
+      correctingZoom = true;
+      map.getView().setZoom(INITIAL_ZOOM);
+      correctingZoom = false;
+    };
+    map.on("moveend", keepEntryZoom);
+
     return () => {
+      viewport.removeEventListener("wheel", swallowEarlyWheel, true);
+      map.un("moveend", keepEntryZoom);
       map.setTarget(undefined);
       mapRef.current = null;
     };
@@ -697,7 +756,7 @@ function EstateMap({
   */
   const facilityKey = (facilityKinds || []).join(",");
   const facilityBboxKey = useMemo(() => {
-    if (!bbox || zoom < FACILITY_ZOOM) return "";
+    if (!bbox || !showsApartmentZoom(zoom)) return "";
     /*
       **바깥쪽으로 끊는다**(아래는 내림, 위는 올림). 양쪽 다 반올림하면 **크게 확대했을 때
       두 끝이 같은 값이 돼 상자가 납작해지고 아무것도 안 나온다** — 최대 배율에서 레이어가
@@ -795,7 +854,7 @@ function EstateMap({
     예외를 두면 그 화면이 무엇을 보여 주는 곳인지가 흐려진다.
   */
   const pinBboxKey = useMemo(() => {
-    if (!bbox || zoom < PIN_ZOOM) return "";
+    if (!bbox || !showsApartmentZoom(zoom)) return "";
     const pad = (bbox[2] - bbox[0]) * 0.25;
     const padY = (bbox[3] - bbox[1]) * 0.25;
     // 1km 단위로 **바깥쪽으로** 끊어 키를 만든다 — 조금 움직였을 때 같은 키가 되게 하되,
@@ -1084,7 +1143,7 @@ function EstateMap({
    * <p>좌표를 아직 못 받은 상태(`pinInfo.ready === false`)에서는 띄우지 않는다 — 그때는
    * "핀 준비 중" 안내가 따로 있고, 당겨도 핀이 없으니 "아파트 보기" 버튼이 거짓말이 된다.
    */
-  const pinsHidden = zoom < PIN_ZOOM;
+  const pinsHidden = !showsApartmentZoom(zoom);
   const [pinToast, setPinToast] = useState(null);
   const [toastIn, setToastIn] = useState(false);
   /**
@@ -1143,7 +1202,7 @@ function EstateMap({
   }, []);
 
   const levelLabel = level === "sido" ? "시 · 도" : level === "sgg" ? "시 · 군 · 구" : "읍 · 면 · 동";
-  const levelText = zoom < PIN_ZOOM ? `${levelLabel} 범위` : "아파트 보기";
+  const levelText = showsApartmentZoom(zoom) ? "아파트 보기" : `${levelLabel} 범위`;
 
   /*
     단계가 **바뀐 순간**에만 위 가운데로 띄우고 스스로 사라진다.

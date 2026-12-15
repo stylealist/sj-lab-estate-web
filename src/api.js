@@ -370,6 +370,9 @@ export const savePlan = (aptSeq, body, propertyType = "apt") =>
 /** 다녀옴 · 취소 · 되돌리기. 날짜·메모는 건드리지 않는다. */
 export const updatePlanStatus = (planId, planStatus) =>
   send("PUT", `/member/plans/${planId}/status`, { plan_status: planStatus });
+/** 임장 날 카카오톡 알림만 켠다·끈다. 날짜·메모는 그대로다. */
+export const setPlanNotify = (planId, on) =>
+  send("PUT", `/member/plans/${planId}/notify`, { notify_kakao: on });
 export const deletePlan = (planId) => send("DELETE", `/member/plans/${planId}`);
 
 /*

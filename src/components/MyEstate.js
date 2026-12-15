@@ -106,6 +106,14 @@ function MyEstate({
 
   useEffect(load, [load, reloadKey]);
 
+  /*
+    일정을 다녀옴·취소·되돌림 해도 패널 전체를 다시 받지 않는다. 받으면 "불러오는 중" 이
+    탭 위에 생겼다가 사라져 일정이 위아래로 움직인다. 숫자는 목록이 넘겨 준다.
+  */
+  const applyPlanCount = useCallback((count) => {
+    if (typeof count === "number") setPlanCount(count);
+  }, []);
+
   /** 메모를 단지 키로 바로 찾을 수 있게 — 비교 화면에 넘긴다. */
   const noteMap = useMemo(() => {
     const map = {};
@@ -186,7 +194,7 @@ function MyEstate({
       </div>
 
       {error && <div style={errorStyle}>{error}</div>}
-      {loading && <div style={hintStyle}>불러오는 중…</div>}
+      {loading && !me && <div style={hintStyle}>불러오는 중…</div>}
 
       {/*
         오늘 갈 곳(2026-12-15). **폰에서 현장에 들고 나가는 화면**이라 지난 일정은 빼고
@@ -200,7 +208,7 @@ function MyEstate({
           compact
           onlyUpcoming
           onSelectComplex={onSelectComplex}
-          onChanged={load}
+          onChanged={applyPlanCount}
         />
       )}
 
