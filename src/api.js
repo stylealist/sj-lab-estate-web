@@ -358,7 +358,10 @@ export const fetchPlans = (params = {}) => {
   const suffix = query.toString();
   return get(`/member/plans${suffix ? `?${suffix}` : ""}`);
 };
-/** 같은 단지·같은 날이면 덮어쓴다(계획을 하나 더 만들지 않는다, 서버가 처리한다). */
+/**
+ * 같은 단지·같은 날이면 덮어쓴다(계획을 하나 더 만들지 않는다, 서버가 처리한다).
+ * `notify_kakao` 가 있으면 임장 날 카카오톡 알림이다. 칸이 없으면 서버가 그 값만 무시한다.
+ */
 export const savePlan = (aptSeq, body, propertyType = "apt") =>
   send("POST", `/member/plans/${encodeURIComponent(aptSeq)}`, {
     ...body,

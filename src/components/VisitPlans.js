@@ -1,6 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { deletePlan, fetchPlans, isLoggedIn, savePlan, updatePlanStatus } from "../api";
+import {
+  deletePlan,
+  fetchKakaoStatus,
+  fetchPlans,
+  isLoggedIn,
+  savePlan,
+  startKakaoLink,
+  updatePlanStatus,
+} from "../api";
 import { colors, ghostButton, hint, input, primaryButton } from "../theme";
 import DateCalendar, { describeYmd, todayYmd, toYmd } from "./DateCalendar";
 
@@ -225,14 +233,51 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
   const [date, setDate] = useState((initial && initial.plan_date) || todayYmd());
   const [time, setTime] = useState((initial && initial.plan_time) || "");
   const [memo, setMemo] = useState((initial && initial.memo) || "");
+  const [kakao, setKakao] = useState(null);
+  const [notifyKakao, setNotifyKakao] = useState(initial && initial.notify_kakao === true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const notifyTouched = useRef(false);
+
+  /*
+    칸이 없거나 카카오 키가 없으면 줄을 그리지 않는다. 눌러도 안 되는 버튼을 두지 않기
+    위해서다. 새 계획은 연결돼 있으면 알림을 켠 채로 연다. 이미 저장한 계획은 그때 켠
+    값 그대로다. 상태를 받기 전에 끈 경우는 다시 켜지 않는다.
+  */
+  useEffect(() => {
+    let alive = true;
+    fetchKakaoStatus()
+      .then((data) => {
+        if (!alive || !data) return;
+        setKakao(data);
+        const fresh = !(initial && initial.plan_id);
+        if (
+          !notifyTouched.current &&
+          fresh &&
+          data.ready &&
+          data.visit_notify_ready &&
+          data.linked
+        ) {
+          setNotifyKakao(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [initial]);
+
+  const kakaoReady = Boolean(kakao && kakao.ready && kakao.visit_notify_ready);
 
   const submit = (event) => {
     event.preventDefault();
     setSaving(true);
     setError("");
-    savePlan(aptSeq, { plan_date: date, plan_time: time || null, memo }, propertyType)
+    const body = { plan_date: date, plan_time: time || null, memo };
+    if (kakaoReady && kakao.linked) {
+      body.notify_kakao = notifyKakao;
+    }
+    savePlan(aptSeq, body, propertyType)
       .then((saved) => {
         if (onSaved) onSaved(saved);
         if (onClose) onClose();
@@ -297,6 +342,41 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
           maxLength={300}
         />
       </label>
+      {kakaoReady &&
+        (kakao.linked ? (
+          <label style={kakaoRowStyle}>
+            <input
+              type="checkbox"
+              checked={notifyKakao}
+              onChange={(e) => {
+                notifyTouched.current = true;
+                setNotifyKakao(e.target.checked);
+              }}
+              style={{ marginTop: "0.15rem", accentColor: colors.teal }}
+            />
+            <span>
+              임장 날 카카오톡으로 알려 주세요
+              <span style={kakaoHintStyle}>
+                {time
+                  ? `그날 ${time}쯤 나와의 채팅으로 한 번 보냅니다.`
+                  : "시간이 없으면 그날 한 번 나와의 채팅으로 보냅니다."}
+              </span>
+            </span>
+          </label>
+        ) : (
+          <button
+            type="button"
+            style={kakaoLinkStyle}
+            onClick={() => {
+              setError("");
+              startKakaoLink().catch((e) =>
+                setError(e.message || "카카오 연결을 시작하지 못했습니다.")
+              );
+            }}
+          >
+            카카오톡으로도 받기
+          </button>
+        ))}
       {error && <div style={errorStyle}>{error}</div>}
       <div style={formActionsStyle}>
         {onClose && (
@@ -555,6 +635,37 @@ const pastHeadStyle = {
 };
 
 const emptyStyle = { ...hint, margin: 0 };
+
+const kakaoRowStyle = {
+  display: "flex",
+  gap: "0.45rem",
+  alignItems: "flex-start",
+  margin: 0,
+  color: colors.text,
+  fontSize: "0.78rem",
+  lineHeight: 1.4,
+};
+
+const kakaoHintStyle = {
+  display: "block",
+  marginTop: "0.12rem",
+  color: colors.textFaint,
+  fontSize: "0.7rem",
+};
+
+const kakaoLinkStyle = {
+  display: "block",
+  width: "100%",
+  padding: "0.4rem 0.5rem",
+  borderRadius: "8px",
+  border: `1px dashed ${colors.lineStrong}`,
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.74rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
 
 const errorStyle = {
   margin: "0 0 0.5rem",
