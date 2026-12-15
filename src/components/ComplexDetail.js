@@ -19,6 +19,7 @@ import {
 import TrendChart from "./TrendChart";
 import FavoriteBar from "./FavoriteBar";
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
+import { VisitPlanButton } from "./VisitPlans";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -83,6 +84,7 @@ function ComplexDetail({
   reviewReady,
   reviewFileReady,
   reviewExtraReady,
+  planReady,
   onMemberChanged,
 }) {
   const [detail, setDetail] = useState(null);
@@ -431,6 +433,17 @@ function ComplexDetail({
             targetReady={targetReady}
             areas={areas}
             defaultPyeong={pyeong}
+            reloadKey={memberBump}
+            onChanged={handleMemberChanged}
+          />
+          {/*
+            임장 계획하기(2026-12-15). **임장 기록 앞에 둔다** — 가 보기 전에 쓰는 것이
+            다녀와서 쓰는 것보다 먼저다. 표가 없거나 로그인 전이면 스스로 그리지 않는다.
+          */}
+          <VisitPlanButton
+            propertyType={propertyType}
+            aptSeq={aptSeq}
+            planReady={planReady}
             reloadKey={memberBump}
             onChanged={handleMemberChanged}
           />

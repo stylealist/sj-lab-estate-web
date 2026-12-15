@@ -348,6 +348,28 @@ export const deleteReview = (aptSeq) =>
   send("DELETE", `/member/reviews/${encodeURIComponent(aptSeq)}`);
 
 /*
+  임장 계획(2026-12-15). 기록은 **다녀온 뒤**에 쓰는 것이라 "가 볼 곳" 을 적을 자리가
+  없었다. 목록은 **가까운 날 먼저**로 서버가 정렬해 보낸다 — 화면이 다시 정렬하지 않는다.
+*/
+export const fetchPlans = (params = {}) => {
+  const query = new URLSearchParams();
+  if (params.status) query.set("status", params.status);
+  if (params.from) query.set("from", params.from);
+  const suffix = query.toString();
+  return get(`/member/plans${suffix ? `?${suffix}` : ""}`);
+};
+/** 같은 단지·같은 날이면 덮어쓴다(계획을 하나 더 만들지 않는다, 서버가 처리한다). */
+export const savePlan = (aptSeq, body, propertyType = "apt") =>
+  send("POST", `/member/plans/${encodeURIComponent(aptSeq)}`, {
+    ...body,
+    property_type: propertyType,
+  });
+/** 다녀옴 · 취소 · 되돌리기. 날짜·메모는 건드리지 않는다. */
+export const updatePlanStatus = (planId, planStatus) =>
+  send("PUT", `/member/plans/${planId}/status`, { plan_status: planStatus });
+export const deletePlan = (planId) => send("DELETE", `/member/plans/${planId}`);
+
+/*
   임장 사진·동영상(2026-12-01).
 
   **내려받기는 `fetch` 로 받아 blob 주소를 만든다** — `<img src>` 나 `<video src>` 는

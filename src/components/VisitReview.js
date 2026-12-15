@@ -12,6 +12,7 @@ import {
   uploadReviewFile,
 } from "../api";
 import { colors, input, primaryButton } from "../theme";
+import DateCalendar, { describeYmd } from "./DateCalendar";
 import { openVisitReport } from "./visitReport";
 
 /*
@@ -57,6 +58,63 @@ export function Stars({ value, size }) {
       {"★★★★★".slice(0, score)}
       <span style={{ color: colors.textFaint }}>{"☆☆☆☆☆".slice(0, 5 - score)}</span>
     </span>
+  );
+}
+
+/**
+ * 다녀온 날. `<input type="date">` 의 달력은 브라우저 창이라 색을 못 바꾼다.
+ * 같은 달력(`DateCalendar`)을 날짜 칸 아래에 펼친다. 별 줄은 한 줄로 남긴다.
+ */
+function VisitDateField({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
+  return (
+    <div ref={wrapRef} style={dateWrapStyle}>
+      <div style={dateRowStyle}>
+        <span style={dateLabelStyle}>다녀온 날</span>
+        <button
+          type="button"
+          style={value ? dateButtonStyle : dateEmptyStyle}
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          {value ? describeYmd(value) : "날짜 선택"}
+        </button>
+      </div>
+      {open && (
+        <div style={datePopStyle}>
+          <DateCalendar
+            value={value}
+            onChange={(ymd) => {
+              onChange(ymd);
+              setOpen(false);
+            }}
+          />
+          {value && (
+            <button
+              type="button"
+              style={dateClearStyle}
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+              }}
+            >
+              날짜 지우기
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -367,15 +425,10 @@ function VisitReview({
             </div>
           ))}
 
-          <div style={rowStyle}>
-            <span style={rowLabelStyle}>다녀온 날</span>
-            <input
-              type="date"
-              style={dateStyle}
-              value={draft.visit_date}
-              onChange={(event) => setDraft((prev) => ({ ...prev, visit_date: event.target.value }))}
-            />
-          </div>
+          <VisitDateField
+            value={draft.visit_date}
+            onChange={(visitDate) => setDraft((prev) => ({ ...prev, visit_date: visitDate }))}
+          />
 
           <textarea
             style={remarkStyle}
@@ -806,7 +859,38 @@ const starBase = {
 const starOnStyle = { ...starBase, color: colors.warn };
 const starOffStyle = { ...starBase, color: colors.textFaint, opacity: 0.45 };
 
-const dateStyle = { ...input, width: "11rem", padding: "0.35rem 0.5rem", fontSize: "0.85rem" };
+const dateRowStyle = { ...rowStyle, alignItems: "flex-start" };
+
+const dateLabelStyle = { ...rowLabelStyle, paddingTop: "0.4rem" };
+
+const dateWrapStyle = { width: "100%", minWidth: 0 };
+
+const dateButtonStyle = {
+  ...input,
+  width: "12.4rem",
+  maxWidth: "100%",
+  padding: "0.35rem 0.55rem",
+  fontSize: "0.85rem",
+  textAlign: "left",
+  cursor: "pointer",
+};
+
+const dateEmptyStyle = { ...dateButtonStyle, color: colors.textFaint };
+
+/* 이름 옆에 두면 폰에서 7칸이 잘린다. 줄 아래로 내려 창 폭을 쓴다. */
+const datePopStyle = { marginTop: "0.45rem", width: "min(340px, 100%)" };
+
+const dateClearStyle = {
+  marginTop: "0.35rem",
+  padding: "0.2rem 0.55rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.72rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
 
 const remarkStyle = {
   ...input,

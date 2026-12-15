@@ -1,0 +1,726 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { deletePlan, fetchPlans, isLoggedIn, savePlan, updatePlanStatus } from "../api";
+import { colors, ghostButton, hint, input, primaryButton } from "../theme";
+import DateCalendar, { describeYmd, todayYmd, toYmd } from "./DateCalendar";
+
+/*
+  임장 계획(2026-12-15).
+
+  **왜 이 화면이 있나**: 지금까지는 다녀온 뒤에만 적을 수 있었다(임장 기록). 후보를 고르고
+  나면 "이번 주말에 이 세 곳을 본다" 를 적을 자리가 없어 노트가 거기서 끊겼다.
+
+    후보 고르기 → 담기 → 기다리기 → [임장 계획하기] → 가 보기 → 비교 → 정하기
+                                      ↑ 이 화면이 채우는 칸
+
+  **목록 순서는 서버가 정한다**(가까운 날 먼저). 화면에서 다시 정렬하지 않는다 — 두 곳에
+  같은 규칙을 두면 언젠가 어긋난다.
+*/
+
+/*
+  오늘 날짜는 **달력 쪽 한 곳**에만 둔다(`DateCalendar.toYmd`). 두 벌을 두면 한쪽만
+  UTC 로 고쳐져 한국 시간으로 어제가 되는 일이 생긴다. 쓰던 곳들을 위해 다시 내보낸다.
+*/
+export { todayYmd };
+
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+/**
+ * 날짜를 사람이 읽는 꼴로. **오늘·내일은 글자로 적는다** — 현장에서 보는 화면이라
+ * "2026-12-15" 보다 "오늘" 이 먼저 읽힌다.
+ */
+export function formatPlanDate(ymd) {
+  if (!ymd) return "";
+  const today = todayYmd();
+  if (ymd === today) return "오늘";
+  const date = new Date(`${ymd}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return ymd;
+  const diff = Math.round((date - new Date(`${today}T00:00:00`)) / 86400000);
+  if (diff === 1) return "내일";
+  if (diff === 2) return "모레";
+  const week = WEEKDAYS[date.getDay()];
+  return `${date.getMonth() + 1}.${date.getDate()}(${week})`;
+}
+
+/** 지난 날인지 — 지난 계획은 조용히 가라앉힌다(지우지는 않는다). */
+function isPast(ymd) {
+  return Boolean(ymd) && ymd < todayYmd();
+}
+
+const STATUS_LABEL = { PLANNED: "갈 예정", DONE: "다녀옴", CANCELED: "취소" };
+
+/**
+ * 임장 계획 목록.
+ *
+ * @param compact 지도 왼쪽 패널처럼 좁은 자리에 넣을 때. 설명 줄을 줄인다
+ * @param onlyUpcoming 오늘부터만 받는다(폰의 "오늘 갈 곳")
+ */
+function VisitPlans({
+  planReady,
+  reloadKey,
+  compact = false,
+  onlyUpcoming = false,
+  onSelectComplex,
+  onChanged,
+}) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const loggedIn = isLoggedIn();
+
+  const load = useCallback(() => {
+    if (!planReady || !loggedIn) return;
+    setLoading(true);
+    setError("");
+    fetchPlans(onlyUpcoming ? { from: todayYmd(), status: "PLANNED" } : {})
+      .then((data) => setItems((data && data.items) || []))
+      .catch((e) => setError(e.message || "계획을 불러오지 못했습니다."))
+      .finally(() => setLoading(false));
+  }, [planReady, loggedIn, onlyUpcoming]);
+
+  useEffect(load, [load, reloadKey]);
+
+  /*
+    **갈 예정과 지난 것을 나눈다.** 한 줄로 이어 놓으면 다녀온 계획이 쌓일수록 "다음에
+    어디 가지" 가 아래로 밀린다 — 이 화면을 여는 까닭이 그것이다.
+  */
+  const [upcoming, past] = useMemo(() => {
+    const live = [];
+    const old = [];
+    items.forEach((row) => {
+      if (row.plan_status === "PLANNED" && !isPast(row.plan_date)) live.push(row);
+      else old.push(row);
+    });
+    return [live, old];
+  }, [items]);
+
+  const act = (promise) =>
+    promise
+      .then(() => {
+        load();
+        if (onChanged) onChanged();
+      })
+      .catch((e) => setError(e.message || "바꾸지 못했습니다."));
+
+  if (!planReady || !loggedIn) return null;
+
+  return (
+    <div>
+      {error && <div style={errorStyle}>{error}</div>}
+      {loading && <div style={hint}>불러오는 중…</div>}
+
+      {upcoming.length === 0 && past.length === 0 && !loading && (
+        <p style={emptyStyle}>
+          아직 정해 둔 일정이 없습니다. 단지를 열고 임장 계획을 세워 보세요.
+        </p>
+      )}
+
+      {upcoming.length > 0 && (
+        <ul style={listStyle}>
+          {upcoming.map((row) => (
+            <PlanRow
+              key={row.plan_id}
+              row={row}
+              compact={compact}
+              onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
+              onDone={() => act(updatePlanStatus(row.plan_id, "DONE"))}
+              onCancel={() => act(updatePlanStatus(row.plan_id, "CANCELED"))}
+              onDelete={() => act(deletePlan(row.plan_id))}
+            />
+          ))}
+        </ul>
+      )}
+
+      {!onlyUpcoming && past.length > 0 && (
+        <>
+          <p style={pastHeadStyle}>지난 일정 {past.length}</p>
+          <ul style={listStyle}>
+            {past.map((row) => (
+              <PlanRow
+                key={row.plan_id}
+                row={row}
+                compact={compact}
+                dim
+                onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
+                onDone={
+                  row.plan_status === "PLANNED"
+                    ? () => act(updatePlanStatus(row.plan_id, "DONE"))
+                    : null
+                }
+                onRestore={
+                  row.plan_status === "PLANNED"
+                    ? null
+                    : () => act(updatePlanStatus(row.plan_id, "PLANNED"))
+                }
+                onDelete={() => act(deletePlan(row.plan_id))}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PlanRow({ row, compact, dim, onOpen, onDone, onCancel, onRestore, onDelete }) {
+  const name = row.apt_nm || row.apt_seq;
+  const when = formatPlanDate(row.plan_date);
+  return (
+    <li style={dim ? rowDimStyle : rowStyle}>
+      <span style={dim ? whenDimStyle : whenStyle}>
+        {when}
+        {row.plan_time && <b style={timeStyle}>{row.plan_time}</b>}
+      </span>
+      <button
+        type="button"
+        style={nameStyle}
+        onClick={onOpen || undefined}
+        disabled={!onOpen}
+        title={onOpen ? `${name} 열기` : name}
+      >
+        {name}
+        {row.umd_nm && <span style={umdStyle}>{row.umd_nm}</span>}
+      </button>
+      {row.plan_status !== "PLANNED" && (
+        <span style={row.plan_status === "DONE" ? doneTagStyle : cancelTagStyle}>
+          {STATUS_LABEL[row.plan_status]}
+        </span>
+      )}
+      {/* 가기 전에 적어 둔 것. 좁은 자리에서는 줄이 길어지므로 접는다 */}
+      {!compact && row.memo && <span style={memoStyle}>{row.memo}</span>}
+      <span style={actionsStyle}>
+        {onDone && (
+          <button type="button" style={miniStyle} onClick={onDone} title="다녀온 것으로 표시">
+            다녀옴
+          </button>
+        )}
+        {onCancel && (
+          <button type="button" style={miniStyle} onClick={onCancel} title="이 일정 취소">
+            취소
+          </button>
+        )}
+        {onRestore && (
+          <button type="button" style={miniStyle} onClick={onRestore} title="갈 예정으로 되돌림">
+            되돌림
+          </button>
+        )}
+        <button type="button" style={miniStyle} onClick={onDelete} title="일정 지우기">
+          ✕
+        </button>
+      </span>
+    </li>
+  );
+}
+
+/**
+ * 임장 계획하기 — 단지 상세에서 쓰는 폼.
+ *
+ * <p>날짜는 <b>필수</b>다(날짜 없는 계획은 관심 단지와 다를 것이 없다). 시간·메모는 선택.
+ *
+ * <p><b>달력을 직접 그린다</b>(2026-12-15 사용자 요청). `<input type="date">` 의 달력은
+ * 브라우저가 그리는 창이라 색을 바꿀 수 없어 우리 화면만 딥 네이비이고 그 창만 흰 바탕이었다.
+ * 달력이 늘 펼쳐져 있어 <b>창 높이도 함께 해결</b>된다(종전에는 입력칸 두 줄뿐이라 납작했다).
+ */
+export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClose }) {
+  const [date, setDate] = useState((initial && initial.plan_date) || todayYmd());
+  const [time, setTime] = useState((initial && initial.plan_time) || "");
+  const [memo, setMemo] = useState((initial && initial.memo) || "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    savePlan(aptSeq, { plan_date: date, plan_time: time || null, memo }, propertyType)
+      .then((saved) => {
+        if (onSaved) onSaved(saved);
+        if (onClose) onClose();
+      })
+      .catch((e) => setError(e.message || "저장하지 못했습니다."))
+      .finally(() => setSaving(false));
+  };
+
+  return (
+    <form style={formStyle} onSubmit={submit}>
+      {/*
+        고른 날을 글로 한 번 더 적는다. 달력에서 파랗게 칠한 칸만으로는 어느 달을 보고
+        있는지 놓치기 쉽다.
+      */}
+      <div style={pickedStyle}>
+        <span style={pickedDateStyle}>{describeYmd(date)}</span>
+        <span style={pickedWhenStyle}>{formatPlanDate(date)}</span>
+        <span style={quickWrapStyle}>
+          {quickDates().map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              style={date === item.ymd ? quickOnStyle : quickStyle}
+              onClick={() => setDate(item.ymd)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </span>
+      </div>
+
+      <DateCalendar value={date} onChange={setDate} />
+
+      <label style={fieldStyle}>
+        <span style={fieldLabelStyle}>시간 (선택)</span>
+        {/*
+          시간도 `<input type="time">` 을 쓰지 않는다 — 날짜와 같은 이유로 브라우저가 그리는
+          창이 뜬다. 30분 단위면 임장 약속에는 모자라지 않는다.
+        */}
+        <select style={selectStyle} value={time} onChange={(e) => setTime(e.target.value)}>
+          <option value="">시간 미정</option>
+          {TIME_SLOTS.map((slot) => (
+            <option key={slot} value={slot}>
+              {slot}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {/*
+        가기 전에 적어 두는 것이다. 다녀온 느낌은 임장 기록에 적는다 — 여기에 또 두면
+        어디에 적었는지 헷갈린다.
+      */}
+      <label style={fieldStyle}>
+        <span style={fieldLabelStyle}>가서 볼 것 (선택)</span>
+        <input
+          type="text"
+          value={memo}
+          onChange={(e) => setMemo(e.target.value)}
+          style={inputStyle}
+          placeholder="관리사무소에 주차 물어보기"
+          maxLength={300}
+        />
+      </label>
+      {error && <div style={errorStyle}>{error}</div>}
+      <div style={formActionsStyle}>
+        {onClose && (
+          <button type="button" style={ghostButton} onClick={onClose}>
+            닫기
+          </button>
+        )}
+        <button type="submit" style={primaryButton} disabled={saving}>
+          {saving ? "저장 중…" : "일정 저장"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** 30분 단위 06:00 ~ 22:30. 새벽·한밤 임장은 없다. */
+const TIME_SLOTS = (() => {
+  const slots = [];
+  for (let minutes = 6 * 60; minutes <= 22 * 60 + 30; minutes += 30) {
+    slots.push(
+      `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
+    );
+  }
+  return slots;
+})();
+
+/** 자주 고르는 날 세 가지. 달력을 넘기지 않고 한 번에 고르게 한다. */
+function quickDates() {
+  const base = new Date();
+  const add = (days) => {
+    const next = new Date(base);
+    next.setDate(base.getDate() + days);
+    return toYmd(next);
+  };
+  /* 토요일까지 며칠 남았나 — 오늘이 토요일이면 다음 주가 아니라 오늘이다 */
+  const toSaturday = (6 - base.getDay() + 7) % 7;
+  return [
+    { label: "오늘", ymd: add(0) },
+    { label: "내일", ymd: add(1) },
+    { label: "이번 주말", ymd: add(toSaturday) },
+  ];
+}
+
+/**
+ * 단지 상세 머리말의 "임장 계획" 단추(📅).
+ *
+ * <p><b>관심·목표가·메모·임장과 같은 줄에 둔다</b> — 본문에 두면 평형 조각들과 한 덩어리로
+ * 읽힌다(임장 기록에서 겪은 것과 같다). 아이콘만 두는 것도 같은 이유다: 글자를 붙이면
+ * 머리말이 눌려 단지 이름이 여러 줄로 쪼개진다.
+ *
+ * <p>창은 <b>`document.body` 로 내보낸다</b> — 왼쪽 패널의 `transform` 이 그 안의
+ * `position: fixed` 를 가두는 기준이 된다(비교 창·임장 창에서 겪은 함정).
+ */
+export function VisitPlanButton({
+  propertyType = "apt",
+  aptSeq,
+  planReady,
+  reloadKey,
+  onChanged,
+}) {
+  const [open, setOpen] = useState(false);
+  const [plan, setPlan] = useState(null);
+  const loggedIn = isLoggedIn();
+
+  useEffect(() => {
+    if (!planReady || !loggedIn || !aptSeq) {
+      setPlan(null);
+      return undefined;
+    }
+    let alive = true;
+    /*
+      이 단지의 **앞으로 올 일정 한 건**만 본다. 목록 전체를 받아 걸러도 되지만,
+      서버가 날짜로 걸러 주면 지난 계획이 수백 개여도 응답이 작다.
+    */
+    fetchPlans({ status: "PLANNED", from: todayYmd() })
+      .then((data) => {
+        if (!alive) return;
+        const rows = (data && data.items) || [];
+        setPlan(rows.find((row) => row.apt_seq === aptSeq) || null);
+      })
+      /* 이 단추가 없다고 상세가 멈추면 안 된다 — 조용히 비운다 */
+      .catch(() => {
+        if (alive) setPlan(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [planReady, loggedIn, aptSeq, reloadKey]);
+
+  if (!planReady || !loggedIn) return null;
+
+  const title = plan
+    ? `${formatPlanDate(plan.plan_date)}${plan.plan_time ? ` ${plan.plan_time}` : ""} 방문 예정 — 고치기`
+    : "임장 계획하기";
+
+  return (
+    <>
+      <button type="button" style={buttonStyle} onClick={() => setOpen(true)} title={title}>
+        <span style={iconStyle} aria-hidden="true">
+          📅
+        </span>
+        {plan && <span style={dotStyle} aria-hidden="true" />}
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            style={backStyle}
+            role="dialog"
+            aria-modal="true"
+            aria-label="임장 계획하기"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setOpen(false);
+            }}
+          >
+            <div style={sheetStyle}>
+              <div style={sheetHeadStyle}>
+                <span style={sheetIconStyle} aria-hidden="true">
+                  📅
+                </span>
+                임장 계획하기
+                <button
+                  type="button"
+                  style={sheetCloseStyle}
+                  onClick={() => setOpen(false)}
+                  aria-label="닫기"
+                >
+                  ✕
+                </button>
+              </div>
+              <p style={sheetHintStyle}>
+                정해 두면 내 임장 노트의 임장 계획에 모입니다. 다녀오면 다녀옴으로 바꿔 주세요.
+              </p>
+              <PlanForm
+                aptSeq={aptSeq}
+                propertyType={propertyType}
+                initial={plan}
+                onSaved={(saved) => {
+                  setPlan(saved && saved.plan_id ? saved : null);
+                  if (onChanged) onChanged();
+                }}
+                onClose={() => setOpen(false)}
+              />
+              {plan && (
+                <div style={sheetFootStyle}>
+                  <button
+                    type="button"
+                    style={ghostButton}
+                    onClick={() =>
+                      deletePlan(plan.plan_id)
+                        .then(() => {
+                          setPlan(null);
+                          setOpen(false);
+                          if (onChanged) onChanged();
+                        })
+                        .catch(() => setOpen(false))
+                    }
+                  >
+                    이 일정 지우기
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+const listStyle = { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "0.35rem" };
+
+const rowStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.5rem",
+  minWidth: 0,
+  padding: "0.4rem 0.6rem",
+  borderRadius: "8px",
+  border: `1px solid ${colors.line}`,
+  background: colors.raised,
+  lineHeight: 1.3,
+};
+
+/* 지난 일정은 **지우지 않고 가라앉힌다** — 언제 다녀왔는지가 기록이다 */
+const rowDimStyle = { ...rowStyle, opacity: 0.6 };
+
+const whenStyle = {
+  flex: "0 0 auto",
+  display: "inline-flex",
+  alignItems: "baseline",
+  gap: "0.25rem",
+  minWidth: "3.4rem",
+  fontSize: "0.78rem",
+  fontWeight: 700,
+  color: colors.warn,
+};
+
+const whenDimStyle = { ...whenStyle, color: colors.textFaint };
+
+const timeStyle = { fontSize: "0.72rem", fontWeight: 600, color: colors.textSoft };
+
+/* 이름 칸만 줄어든다 — 넘치면 말줄임해 줄이 두 줄로 늘어나지 않게 한다 */
+const nameStyle = {
+  flex: "1 1 auto",
+  minWidth: 0,
+  textAlign: "left",
+  border: "none",
+  background: "none",
+  padding: 0,
+  font: "inherit",
+  fontSize: "0.8rem",
+  fontWeight: 600,
+  color: colors.text,
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+
+const umdStyle = { marginLeft: "0.35rem", fontSize: "0.72rem", fontWeight: 400, color: colors.textFaint };
+
+const memoStyle = {
+  flex: "0 1 auto",
+  minWidth: 0,
+  fontSize: "0.72rem",
+  color: colors.textSoft,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+
+const doneTagStyle = {
+  flex: "0 0 auto",
+  fontSize: "0.68rem",
+  fontWeight: 700,
+  color: colors.teal,
+};
+
+const cancelTagStyle = { ...doneTagStyle, color: colors.textFaint };
+
+const actionsStyle = { flex: "0 0 auto", display: "inline-flex", gap: "0.2rem" };
+
+const miniStyle = {
+  ...ghostButton,
+  padding: "0.12rem 0.38rem",
+  borderRadius: "6px",
+  fontSize: "0.7rem",
+};
+
+const pastHeadStyle = {
+  margin: "0.8rem 0 0.35rem",
+  fontSize: "0.74rem",
+  fontWeight: 700,
+  color: colors.textFaint,
+};
+
+const emptyStyle = { ...hint, margin: 0 };
+
+const errorStyle = {
+  margin: "0 0 0.5rem",
+  padding: "0.45rem 0.6rem",
+  borderRadius: "8px",
+  border: `1px solid ${colors.dangerLine}`,
+  background: colors.dangerSoft,
+  color: colors.danger,
+  fontSize: "0.76rem",
+};
+
+/*
+  창 안에서는 **테두리 없이** 둔다. 카드 안에 카드가 들어가면 선이 두 겹으로 겹쳐 보인다.
+  단지 상세 본문에 바로 넣을 때를 대비해 바탕색은 그대로 둔다.
+*/
+const formStyle = { display: "grid", gap: "0.6rem" };
+
+/* 고른 날을 글로 다시 보여 주는 줄 */
+const pickedStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.45rem",
+  flexWrap: "wrap",
+};
+
+const pickedDateStyle = { fontSize: "0.92rem", fontWeight: 700, color: colors.text };
+
+const pickedWhenStyle = {
+  padding: "0.1rem 0.42rem",
+  borderRadius: "999px",
+  background: colors.warnSoft,
+  color: colors.warn,
+  fontSize: "0.72rem",
+  fontWeight: 700,
+};
+
+const quickWrapStyle = { marginLeft: "auto", display: "inline-flex", gap: "0.25rem" };
+
+const quickStyle = {
+  padding: "0.18rem 0.5rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.72rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const quickOnStyle = {
+  ...quickStyle,
+  border: `1px solid ${colors.accentSolid}`,
+  background: colors.accentSoft,
+  color: colors.accent,
+  fontWeight: 700,
+};
+
+/*
+  고르개(`select`)의 **목록 창은 브라우저가 그린다**. `color-scheme: dark` 를 줘야 그
+  창이 어두운 색으로 뜬다 — 안 주면 흰 목록이 떠 달력만 고친 뜻이 없어진다.
+*/
+const selectStyle = {
+  ...input,
+  padding: "0.45rem 0.55rem",
+  fontSize: "0.82rem",
+  colorScheme: "dark",
+  cursor: "pointer",
+};
+
+const formRowStyle = { display: "flex", gap: "0.5rem", flexWrap: "wrap" };
+
+const fieldStyle = { display: "grid", gap: "0.22rem", flex: "1 1 8rem", minWidth: 0 };
+
+const fieldLabelStyle = { fontSize: "0.72rem", fontWeight: 600, color: colors.textSoft };
+
+const inputStyle = { ...input, padding: "0.45rem 0.55rem", fontSize: "0.82rem" };
+
+const formActionsStyle = { display: "flex", gap: "0.4rem", justifyContent: "flex-end", marginTop: "0.15rem" };
+
+/* 머리말 단추 — 관심(★)·메모·임장(📋)과 같은 모양이라 한 묶음으로 읽힌다 */
+const buttonStyle = {
+  position: "relative",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  height: "26px",
+  width: "28px",
+  padding: 0,
+  borderRadius: "999px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raised,
+  color: colors.text,
+  fontSize: "0.76rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const iconStyle = { fontSize: "0.86rem", lineHeight: 1 };
+
+/** 정해 둔 일정이 있다는 점. 메모·임장 단추의 점과 같은 모양이다. */
+const dotStyle = {
+  position: "absolute",
+  top: "2px",
+  right: "3px",
+  width: "5px",
+  height: "5px",
+  borderRadius: "999px",
+  background: colors.warn,
+};
+
+const backStyle = {
+  position: "fixed",
+  inset: 0,
+  // 헤더(1000·1001)보다 위. 임장 창(1050)과 같은 층이다.
+  zIndex: 1050,
+  background: "rgba(4, 9, 20, 0.62)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: "1rem",
+};
+
+const sheetStyle = {
+  /*
+    **창을 넉넉하게 연다**(2026-12-15 사용자 지적: "팝업의 height 가 너무 작다").
+    종전에는 입력칸 두 줄뿐이라 납작했다. 달력이 들어오며 본문이 생겼고, 폰에서는
+    세로가 모자랄 수 있어 `maxHeight` 안에서 스크롤한다.
+  */
+  width: "min(420px, 94vw)",
+  maxHeight: "92vh",
+  overflowY: "auto",
+  boxSizing: "border-box",
+  padding: "1.1rem 1.2rem 1.2rem",
+  borderRadius: "16px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.surfaceSolid,
+  boxShadow: colors.shadow,
+};
+
+const sheetHeadStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.45rem",
+  fontSize: "1rem",
+  fontWeight: 700,
+  color: colors.text,
+  marginBottom: "0.3rem",
+};
+
+const sheetCloseStyle = {
+  marginLeft: "auto",
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textFaint,
+  borderRadius: "999px",
+  width: "26px",
+  height: "26px",
+  fontSize: "0.76rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+const sheetIconStyle = { fontSize: "1.05rem", lineHeight: 1 };
+
+const sheetHintStyle = { ...hint, margin: "0 0 0.75rem" };
+
+const sheetFootStyle = { display: "flex", justifyContent: "flex-end", marginTop: "0.5rem" };
+
+export default VisitPlans;

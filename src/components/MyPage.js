@@ -4,6 +4,7 @@ import {
   fetchFavorites,
   fetchMemberMe,
   fetchNotes,
+  fetchPlans,
   fetchReviews,
   fetchRecent,
   clearFavoriteTarget,
@@ -18,6 +19,7 @@ import { card, checkbox, colors, ghostButton, hint, label as labelStyle, primary
 import ComplexCompare from "./ComplexCompare";
 import KakaoLink from "./KakaoLink";
 import TargetForm from "./TargetForm";
+import VisitPlans, { todayYmd } from "./VisitPlans";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
 
@@ -57,6 +59,7 @@ function MyPage({
   memberReady,
   targetReady,
   reviewReady,
+  planReady,
   kakaoNotice,
   reloadKey,
   onChanged,
@@ -72,6 +75,12 @@ function MyPage({
   const [onlyNew, setOnlyNew] = useState(false);
   // 임장 기록(2026-12-01 사용자 요청: "마이페이지에도 임장 탭이 있어서 나눠서 볼 수 있으면")
   const [reviews, setReviews] = useState([]);
+  /*
+    갈 예정인 계획 **개수만** 들고 있다(2026-12-15). 목록은 `VisitPlans` 가 스스로 받으므로
+    여기서는 요약 숫자와 탭 배지에 쓸 값만 필요하다. 지난 계획은 세지 않는다 — 이 숫자가
+    말하려는 것은 "앞으로 갈 곳" 이다.
+  */
+  const [planCount, setPlanCount] = useState(0);
   /*
     **기본 탭은 임장 기록이다**(2026-12-15 사용자 요청). 이 사이트가 하는 일이 가 본 집을
     남기는 것인데, 기본이 관심 단지면 들어온 사람이 그 기능을 못 보고 지나간다.
@@ -107,19 +116,29 @@ function MyPage({
       fetchMemberMe(),
       // 표가 없으면 이 기능만 비운다 — 나머지 목록까지 멈추면 안 된다
       reviewReady ? fetchReviews().catch(() => null) : null,
+      planReady
+        ? fetchPlans({ status: "PLANNED", from: todayYmd() }).catch(() => null)
+        : null,
     ])
-      .then(([fav, note, rec, info, review]) => {
+      .then(([fav, note, rec, info, review, plan]) => {
         setFavorites((fav && fav.items) || []);
         setNotes((note && note.items) || []);
         setRecent((rec && rec.items) || []);
         setMe(info || null);
         setReviews((review && review.items) || []);
+        setPlanCount(((plan && plan.items) || []).length);
       })
       .catch((e) => setError(e.message || "내 단지를 불러오지 못했습니다."))
       .finally(() => setLoading(false));
-  }, [memberReady, reviewReady, loggedIn]);
+  }, [memberReady, reviewReady, planReady, loggedIn]);
 
   useEffect(load, [load, reloadKey]);
+
+  /* 계획을 바꾸면 요약 숫자도 다시 센다(목록은 `VisitPlans` 가 스스로 다시 읽는다) */
+  const handlePlanChanged = useCallback(() => {
+    load();
+    if (onChanged) onChanged();
+  }, [load, onChanged]);
 
   const newCountOf = (row) =>
     (Number(row.trade_new_count) || 0) + (Number(row.rent_new_count) || 0);
@@ -325,6 +344,10 @@ function MyPage({
 
         <div style={statRowStyle}>
           {reviewReady && <Stat label="가 본 단지" value={reviews.length} />}
+          {/* 갈 곳이 없으면 칸을 만들지 않는다 — 늘 0 인 숫자는 자리만 먹는다 */}
+          {planReady && planCount > 0 && (
+            <Stat label="갈 예정" value={planCount} tone="warn" />
+          )}
           <Stat label="관심 단지" value={favorites.length} />
           <Stat label="메모" value={notes.length} />
           <Stat label="최근 본 단지" value={recent.length} />
@@ -358,6 +381,7 @@ function MyPage({
       */}
       <div style={tabRowStyle} role="tablist" aria-label="내 단지 보기">
         {[
+          ...(planReady ? [["plan", "임장 계획", planCount]] : []),
           ...(reviewReady ? [["review", "임장 기록", reviews.length]] : []),
           ["favorite", "관심 단지", favorites.length],
           ["note", "메모만", noteOnly.length],
@@ -472,6 +496,28 @@ function MyPage({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {/*
+        임장 계획(2026-12-15). **기록 앞에 둔다** — 가 볼 곳을 정하는 일이 다녀와서 적는
+        일보다 먼저다. 목록은 `VisitPlans` 가 스스로 받아 온다(이 화면의 다른 목록처럼
+        한 번에 받으면, 표가 없는 DB 에서 그 호출만 빼는 분기가 또 하나 는다).
+      */}
+      {tab === "plan" && (
+        <section style={sectionStyle}>
+          <div style={sectionHeadStyle}>
+            <h2 style={sectionTitleStyle}>임장 계획</h2>
+            <span style={hintStyle}>
+              단지를 열고 임장 계획을 세우면 여기에 모입니다. 다녀오면 다녀옴으로 바꿔 주세요.
+            </span>
+          </div>
+          <VisitPlans
+            planReady={planReady}
+            reloadKey={reloadKey}
+            onSelectComplex={onSelectComplex}
+            onChanged={handlePlanChanged}
+          />
         </section>
       )}
 

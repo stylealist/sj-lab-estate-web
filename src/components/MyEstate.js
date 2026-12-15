@@ -5,6 +5,7 @@ import {
   fetchKakaoStatus,
   fetchMemberMe,
   fetchNotes,
+  fetchPlans,
   fetchReviews,
   fetchRecent,
   formatCount,
@@ -13,6 +14,7 @@ import {
   removeFavorite,
 } from "../api";
 import ComplexCompare from "./ComplexCompare";
+import VisitPlans, { todayYmd } from "./VisitPlans";
 import { checkbox, chip, chipOn, colors, ghostButton, hint, primaryButton } from "../theme";
 import useIsPhone from "../useIsPhone";
 
@@ -28,7 +30,12 @@ import useIsPhone from "../useIsPhone";
  * <p><b>비교는 2~4개</b>를 고른다. 하나는 비교가 아니고, 다섯 개부터는 가로로 다 안 들어온다.
  */
 
+/*
+  **일정이 맨 앞이다**(2026-12-15). 이 패널은 폰에서도 그대로 쓰는 화면이고, 현장에서 여는
+  까닭은 "오늘 어디 가지" 다. 계획 표가 없으면 그 탭만 빠진다.
+*/
 const VIEWS = [
+  ["plan", "일정"],
   ["favorite", "관심"],
   ["recent", "최근"],
   ["note", "메모"],
@@ -38,7 +45,14 @@ const VIEWS = [
 const COMPARE_MIN = 2;
 const COMPARE_MAX = 4;
 
-function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectComplex }) {
+function MyEstate({
+  propertyType,
+  memberReady,
+  reviewReady,
+  planReady,
+  reloadKey,
+  onSelectComplex,
+}) {
   const [view, setView] = useState("favorite");
   const [favorites, setFavorites] = useState([]);
   const [recent, setRecent] = useState([]);
@@ -54,6 +68,8 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
   // 별을 끄기 전에 한 번 묻는다(메모·목표가가 함께 사라진다). 확인 대기 중인 단지 키.
   const [confirmDrop, setConfirmDrop] = useState("");
   const [comparing, setComparing] = useState(false);
+  /* 갈 예정인 계획 **개수만** 들고 있다 — 목록은 `VisitPlans` 가 스스로 받는다 */
+  const [planCount, setPlanCount] = useState(0);
 
   const isPhone = useIsPhone();
   const loggedIn = isLoggedIn();
@@ -71,18 +87,22 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
       fetchKakaoStatus().catch(() => null),
       // 표가 아직 없으면 그 기능만 비운다 — 내 단지 목록까지 멈추면 안 된다
       reviewReady ? fetchReviews().catch(() => null) : null,
+      planReady
+        ? fetchPlans({ status: "PLANNED", from: todayYmd() }).catch(() => null)
+        : null,
     ])
-      .then(([fav, rec, note, info, kakaoInfo, review]) => {
+      .then(([fav, rec, note, info, kakaoInfo, review, plan]) => {
         setFavorites((fav && fav.items) || []);
         setRecent((rec && rec.items) || []);
         setNotes((note && note.items) || []);
         setMe(info || null);
         setKakao(kakaoInfo || null);
         setReviews((review && review.items) || []);
+        setPlanCount(((plan && plan.items) || []).length);
       })
       .catch((e) => setError(e.message || "내 단지를 불러오지 못했습니다."))
       .finally(() => setLoading(false));
-  }, [memberReady, reviewReady, loggedIn]);
+  }, [memberReady, reviewReady, planReady, loggedIn]);
 
   useEffect(load, [load, reloadKey]);
 
@@ -147,7 +167,7 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
   return (
     <div style={wrapStyle}>
       <div style={viewTabsStyle}>
-        {VIEWS.map(([key, label]) => (
+        {VIEWS.filter(([key]) => key !== "plan" || planReady).map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -156,6 +176,7 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
             aria-pressed={view === key}
           >
             {label}
+            {key === "plan" && planCount > 0 && <span style={badgeStyle}>{planCount}</span>}
             {key === "favorite" && favorites.length > 0 && (
               <span style={badgeStyle}>{favorites.length}</span>
             )}
@@ -166,6 +187,22 @@ function MyEstate({ propertyType, memberReady, reviewReady, reloadKey, onSelectC
 
       {error && <div style={errorStyle}>{error}</div>}
       {loading && <div style={hintStyle}>불러오는 중…</div>}
+
+      {/*
+        오늘 갈 곳(2026-12-15). **폰에서 현장에 들고 나가는 화면**이라 지난 일정은 빼고
+        앞으로 올 것만 보여 준다(`onlyUpcoming`). 단지를 누르면 그 단지로 가고, 보고 나서
+        같은 줄의 "다녀옴" 을 누르면 계획이 정리된다.
+      */}
+      {view === "plan" && (
+        <VisitPlans
+          planReady={planReady}
+          reloadKey={reloadKey}
+          compact
+          onlyUpcoming
+          onSelectComplex={onSelectComplex}
+          onChanged={load}
+        />
+      )}
 
       {view === "favorite" && (
         <>
