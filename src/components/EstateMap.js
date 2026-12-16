@@ -195,6 +195,8 @@ function EstateMap({
   const pinQueryRetryRef = useRef(0);
   /** 지금 받고 있는 질의(같은 것을 또 부르지 않으려고 들고 있다). */
   const pinInFlightRef = useRef("");
+  /* 지도가 화면에서 내려갔는지 — 늦게 온 핀 응답을 버릴 때만 본다 */
+  const pinUnmountedRef = useRef(false);
   /** 받은 핀이 상한에 **잘렸는지**. 잘리지 않았으면 내 단지는 이미 다 들어 있다. */
   const pinTruncatedRef = useRef(false);
   /** 가장 최근 내 단지 목록(응답이 돌아온 순간의 값을 보려고 둔다). */
@@ -967,8 +969,28 @@ function EstateMap({
     pinQueryRef.current = queryKey;
     pinQueryRetryRef.current = pinRetry;
     pinInFlightRef.current = queryKey;
+    // 새 질의를 보내면 앞 질의가 걸어 둔 재시도는 필요 없다
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
 
-    let alive = true;
+    /*
+      **응답을 버릴지는 "더 새 질의가 나갔는가" 로만 정한다**(2026-12-16 사용자 지적:
+      "처음 접속했을 때 · 캐시를 지웠을 때 핀이 안 나오고, 지도를 조금 움직여야 나온다").
+
+      종전에는 이 effect 의 정리 함수가 `alive = false` 를 걸었다. 그런데 이 effect 는
+      **내 단지 목록(`markedKeys`)이 바뀌어도** 다시 돈다. 첫 화면에서는 핀 요청이 가는
+      도중에 그 목록이 도착하므로 ① 정리 함수가 앞 요청을 "죽은 것" 으로 만들고 ② 다시 돈
+      effect 는 같은 질의가 "받는 중" 이라 기다리기만 하고 ③ 앞 요청의 응답은 `alive` 가
+      false 라 버려져 **핀이 끝내 그려지지 않았다.** `pinInFlightRef` 도 비워지지 않아 같은
+      화면에서는 다시 받지도 않았다 — 지도를 움직여 상자가 바뀌어야 풀렸다.
+      캐시를 지우면 응답이 느려져 목록이 먼저 도착하는 일이 잦아 더 잘 드러났다.
+    */
+    const stale = () =>
+      pinUnmountedRef.current ||
+      pinQueryRef.current !== queryKey ||
+      pinQueryRetryRef.current !== pinRetry;
     fetchMapComplexes(propertyType, {
       bbox: queryBbox,
       fromYm,
@@ -981,7 +1003,7 @@ function EstateMap({
       */
     })
       .then((geojson) => {
-        if (!alive) return;
+        if (stale()) return;
         setPinInfo({
           ready: Boolean(geojson.coordinates_ready),
           total: geojson.complex_total,
@@ -1021,7 +1043,7 @@ function EstateMap({
         }
       })
       .catch(() => {
-        if (!alive) return;
+        if (stale()) return;
         pinSourceRef.current.clear();
         pinInFlightRef.current = "";
         pinTruncatedRef.current = false;
@@ -1032,16 +1054,27 @@ function EstateMap({
           retryTimerRef.current = setTimeout(() => setPinRetry((prev) => prev + 1), PIN_RETRY_MS);
         }
       });
+    /*
+      정리 함수를 두지 않는다 — 내 단지 목록만 바뀌어 다시 돈 것이면 가던 요청과 재시도를
+      그대로 살려야 한다. 재시도는 새 질의를 보낼 때(위)와 지도가 내려갈 때(아래 effect)만 끈다.
+    */
+    return undefined;
+    // 내 단지 목록이 바뀌면 다시 받을지 위에서 따진다(잘렸을 때만 다시 받는다)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry, markedKeys]);
+
+  // 지도가 내려가면 늦게 온 핀 응답을 버리고 걸어 둔 재시도를 끈다
+  useEffect(() => {
+    // 개발 모드(StrictMode)는 붙였다 떼었다 다시 붙이므로 붙을 때 되살린다
+    pinUnmountedRef.current = false;
     return () => {
-      alive = false;
+      pinUnmountedRef.current = true;
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
       }
     };
-    // 내 단지 목록이 바뀌면 다시 받을지 위에서 따진다(잘렸을 때만 다시 받는다)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry, markedKeys]);
+  }, []);
 
   // 고른 단지가 바뀌면 핀 강조를 다시 그린다
   useEffect(() => {

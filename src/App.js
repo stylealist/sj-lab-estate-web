@@ -254,6 +254,11 @@ function App() {
   // 주차 점수·사진 설명은 나중에 더한 칸이라 또 따로 둔다(2026-12-02)
   const [reviewExtraReady, setReviewExtraReady] = useState(false);
   /*
+    호가·중개사 칸이 있는지(2026-12-16). 없으면 임장 기록 창의 호가 영역과
+    비교 창의 호가 줄만 숨고 나머지는 그대로 쓴다.
+  */
+  const [reviewAskingReady, setReviewAskingReady] = useState(false);
+  /*
     임장 계획을 쓸 수 있는지 — 표가 또 하나다(2026-12-15).
     없으면 계획 탭과 "임장 계획하기" 만 숨기고 나머지는 그대로 쓴다.
   */
@@ -361,6 +366,7 @@ function App() {
         setReviewReady(Boolean(info && info.review_ready));
         setReviewFileReady(Boolean(info && info.review_file_ready));
         setReviewExtraReady(Boolean(info && info.review_extra_ready));
+        setReviewAskingReady(Boolean(info && info.review_asking_ready));
         setPlanReady(Boolean(info && info.plan_ready));
       })
       .catch(() => {
@@ -369,6 +375,7 @@ function App() {
         setReviewReady(false);
         setReviewFileReady(false);
         setReviewExtraReady(false);
+        setReviewAskingReady(false);
         setPlanReady(false);
       });
   }, []);
@@ -847,6 +854,7 @@ function App() {
             reviewReady={reviewReady}
             reviewFileReady={reviewFileReady}
             reviewExtraReady={reviewExtraReady}
+            reviewAskingReady={reviewAskingReady}
             planReady={planReady}
             kakaoNotice={kakaoNotice}
             reloadKey={memberReload}
@@ -933,6 +941,7 @@ function App() {
                     reviewReady={reviewReady}
                     reviewFileReady={reviewFileReady}
                     reviewExtraReady={reviewExtraReady}
+                    reviewAskingReady={reviewAskingReady}
                     planReady={planReady}
                     onMemberChanged={() => setMemberReload((prev) => prev + 1)}
                   />
@@ -945,6 +954,7 @@ function App() {
                   reviewReady={reviewReady}
                   reviewFileReady={reviewFileReady}
                   reviewExtraReady={reviewExtraReady}
+                  reviewAskingReady={reviewAskingReady}
                   planReady={planReady}
                   reloadKey={memberReload}
                   onSelectComplex={handleSelectComplexFromSearch}

@@ -112,6 +112,23 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   const newest = best(rows.map((r) => r.buildYear), "max");
   const busiest = best(rows.map((r) => r.dealCount), "max");
   // 점수는 높은 쪽이 좋다. 한 명만 매겼으면 견줄 것이 없어 표시하지 않는다(best 가 그렇게 돈다).
+  /*
+    호가는 **싼 쪽이 좋다**(평균 매매가와 같은 규칙). 평형이 제각각이면 견주기 어렵지만,
+    그 사실은 줄에 적어 두고 숫자 자체는 그대로 견준다.
+  */
+  const askingOf = (row) =>
+    row.review && row.review.asking_price ? Number(row.review.asking_price) : null;
+  /*
+    **평형이 서로 다르면 가장 싼 값을 꼽지 않는다**(2026-12-16). 24평 호가가 34평보다 싼 것은
+    당연한데, 파란 칸이 붙으면 "여기가 더 싸다" 로 읽힌다. 평형이 같을 때만 견준다.
+  */
+  const askingPyeongs = rows
+    .filter((r) => askingOf(r) != null)
+    .map((r) => Number(r.review.asking_pyeong) || 0);
+  const askingComparable =
+    askingPyeongs.length > 1 && askingPyeongs.every((p) => p === askingPyeongs[0]);
+  const bestAsking = askingComparable ? best(rows.map(askingOf), "min") : null;
+
   const bestScore = best(
     rows.map((r) => (r.review && r.review.score_avg != null ? Number(r.review.score_avg) : null)),
     "max"
@@ -211,6 +228,38 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                     : "매매 기록 없음"
                 }
               />
+              {/*
+                내가 들은 호가(2026-12-16). **평균 매매가 바로 아래**에 둔다 — 실거래 평균은
+                지나간 값이고 이것이 지금 부르는 값이라, 둘이 떨어져 있으면 견줄 수 없다.
+                아무 단지에도 안 적었으면 줄을 그리지 않는다.
+              */}
+              {rows.some((r) => r.review && r.review.asking_price) && (
+                <Row
+                  label="내가 들은 호가"
+                  rows={rows}
+                  highlight={(r) => {
+                    const value = askingOf(r);
+                    return bestAsking != null && value != null && value === bestAsking;
+                  }}
+                  render={(r) => {
+                    const review = r.review;
+                    if (!review || !review.asking_price) return "-";
+                    /*
+                      **평형이 다르면 그 사실을 적는다.** 한 단지에 24평·34평이 있어,
+                      대표 평형과 다른 평형의 호가를 나란히 두면 싸 보이거나 비싸 보인다.
+                    */
+                    const pyeong = Number(review.asking_pyeong) || null;
+                    const other = pyeong && r.pyeong && pyeong !== Number(r.pyeong);
+                    return (
+                      <span>
+                        {formatManwon(Number(review.asking_price))}
+                        {pyeong ? <span style={askingPyeongStyle}>{` ${pyeong}평`}</span> : null}
+                        {other ? <span style={askingWarnStyle}> 대표 평형과 다름</span> : null}
+                      </span>
+                    );
+                  }}
+                />
+              )}
               <Row
                 label="전용 면적"
                 rows={rows}
@@ -355,6 +404,9 @@ function Row({ label, rows, render, highlight, wrap }) {
 }
 
 export default ComplexCompare;
+
+const askingPyeongStyle = { fontSize: "0.78rem", color: colors.textFaint, fontWeight: 600 };
+const askingWarnStyle = { fontSize: "0.72rem", color: colors.warn };
 
 const backdropStyle = {
   position: "fixed",

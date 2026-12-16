@@ -6,6 +6,7 @@ import {
   fetchNote,
   fetchReview,
   fetchReviewFileBlob,
+  formatManwon,
   isLoggedIn,
   saveReview,
   saveReviewFileCaption,
@@ -119,7 +120,19 @@ function VisitDateField({ value, onChange }) {
 }
 
 const blankDraft = () => {
-  const base = { visit_date: "", remark: "" };
+  /*
+    호가·중개사(2026-12-16). **글자로 들고 있는다** — 숫자로 두면 입력 중에 0 이 끼어들고,
+    비운 상태(빈 글자)와 0 을 구분할 수 없다. 서버가 빈 글자를 "지움" 으로 받는다.
+  */
+  const base = {
+    visit_date: "",
+    remark: "",
+    asking_price: "",
+    asking_pyeong: "",
+    agent_nm: "",
+    agent_tel: "",
+    agent_memo: "",
+  };
   REVIEW_ITEMS.forEach((item) => {
     base[item.key] = 0;
   });
@@ -132,6 +145,8 @@ function VisitReview({
   reviewReady,
   fileReady,
   extraReady,
+  // 호가·중개사 칸이 있는지(2026-12-16). 없으면 그 영역만 빠진다
+  askingReady,
   onChanged,
   // 보고서 머리말에 넣을 단지 정보 — 상세 화면이 이미 들고 있는 값을 그대로 받는다
   complex,
@@ -185,6 +200,11 @@ function VisitReview({
       });
       base.visit_date = data.visit_date || "";
       base.remark = data.remark || "";
+      base.asking_price = data.asking_price == null ? "" : String(data.asking_price);
+      base.asking_pyeong = data.asking_pyeong == null ? "" : String(data.asking_pyeong);
+      base.agent_nm = data.agent_nm || "";
+      base.agent_tel = data.agent_tel || "";
+      base.agent_memo = data.agent_memo || "";
     }
     setDraft(base);
   }, []);
@@ -357,7 +377,7 @@ function VisitReview({
             이 단추는 아이콘만 두려고 폭이 28px 로 **고정**돼 있어, 글자를 넣으면 옆 단추
             위로 삐져나온다.
           */
-          ...(label ? { width: "auto", padding: "0 0.5rem" } : null),
+          ...(label ? { width: "auto", padding: "0 0.5rem", gap: "0.18rem" } : null),
         }}
         onClick={() => setOpen((prev) => !prev)}
         title={
@@ -452,6 +472,79 @@ function VisitReview({
             placeholder="한 줄평 (예: 주차 빡빡함, 초등학교 길 건너)"
             onChange={(event) => setDraft((prev) => ({ ...prev, remark: event.target.value }))}
           />
+
+          {/*
+            호가와 중개사(2026-12-16). 실거래가는 이미 지나간 값이고, 지금 살 수 있는 값은
+            현장에서 듣는 호가다. **칸이 없으면 이 영역만 사라진다.**
+          */}
+          {askingReady && (
+            <div style={askingBoxStyle}>
+              <div style={askingHeadStyle}>
+                <span>호가 · 중개사</span>
+                <span style={askingHintStyle}>오늘 들은 값을 적어 둡니다</span>
+              </div>
+              <div style={askingRowStyle}>
+                <input
+                  style={askingPriceStyle}
+                  value={draft.asking_price}
+                  inputMode="numeric"
+                  maxLength={9}
+                  placeholder="호가 (만원)"
+                  aria-label="호가 (만원)"
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, asking_price: onlyDigits(event.target.value) }))
+                  }
+                />
+                <input
+                  style={askingPyeongStyle}
+                  value={draft.asking_pyeong}
+                  inputMode="numeric"
+                  maxLength={3}
+                  placeholder="평형"
+                  aria-label="호가 평형"
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, asking_pyeong: onlyDigits(event.target.value) }))
+                  }
+                />
+                {/*
+                  **적은 값을 사람이 읽는 꼴로 되비춘다.** 만원 단위로 받기 때문에 자릿수를
+                  하나 더 치거나 덜 치기 쉽다(1억 5천을 15000 이 아니라 150000 으로).
+                */}
+                <span style={askingPreviewStyle}>
+                  {draft.asking_price
+                    ? formatManwon(Number(draft.asking_price)) +
+                      (draft.asking_pyeong ? ` · ${draft.asking_pyeong}평` : "")
+                    : ""}
+                </span>
+              </div>
+              <div style={askingRowStyle}>
+                <input
+                  style={agentNmStyle}
+                  value={draft.agent_nm}
+                  maxLength={60}
+                  placeholder="중개사무소"
+                  aria-label="중개사무소 이름"
+                  onChange={(event) => setDraft((prev) => ({ ...prev, agent_nm: event.target.value }))}
+                />
+                <input
+                  style={agentTelStyle}
+                  value={draft.agent_tel}
+                  maxLength={30}
+                  placeholder="연락처"
+                  aria-label="중개사 연락처"
+                  onChange={(event) => setDraft((prev) => ({ ...prev, agent_tel: event.target.value }))}
+                />
+              </div>
+              <textarea
+                style={agentMemoStyle}
+                value={draft.agent_memo}
+                maxLength={300}
+                rows={2}
+                placeholder="들은 말 (예: 급매라 다음 주까지, 샷시 교체함)"
+                onChange={(event) => setDraft((prev) => ({ ...prev, agent_memo: event.target.value }))}
+              />
+            </div>
+          )}
 
           {/*
             사진·동영상(2026-12-01). 표가 없으면 이 영역만 사라진다.
@@ -761,7 +854,12 @@ function FileViewer({ aptSeq, file, canCaption, onCaption, onClose }) {
 const rootStyle = { position: "relative", display: "inline-flex", flexShrink: 0 };
 
 /* 아이콘 옆에 붙는 글자(임장 계획 줄에서만 쓴다) */
-const labelStyle = { marginLeft: "0.2rem", fontSize: "0.7rem", fontWeight: 700 };
+/*
+  **아이콘에 바짝 붙인다**(2026-12-16 사용자 지적: "아이콘 사이에 거리가 너무 떨어져 있어").
+  단추의 gap(0.22rem)에 여백(0.2rem)이 한 번 더 붙어 글자가 떠 보였다 — 여백을 없애고
+  글자가 붙을 때만 gap 을 좁힌다(아래 `label` 분기).
+*/
+const labelStyle = { fontSize: "0.7rem", fontWeight: 700 };
 
 /* 관심·메모·목표가 단추와 **같은 모양**이다(같은 줄에 서므로 달라 보이면 안 된다). */
 const buttonStyle = {
@@ -913,6 +1011,52 @@ const remarkStyle = {
   ...input,
   width: "100%",
   marginTop: "0.4rem",
+  padding: "0.5rem 0.6rem",
+  fontSize: "0.85rem",
+  resize: "vertical",
+  boxSizing: "border-box",
+};
+
+/** 숫자만 남긴다 — 만원 단위 칸에 글자나 쉼표가 들어가면 서버가 거절한다. */
+const onlyDigits = (text) => String(text || "").replace(/[^0-9]/g, "");
+
+const askingBoxStyle = {
+  marginTop: "0.5rem",
+  paddingTop: "0.5rem",
+  borderTop: `1px solid ${colors.line}`,
+  display: "grid",
+  gap: "0.35rem",
+};
+const askingHeadStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  justifyContent: "space-between",
+  gap: "0.4rem",
+  fontSize: "0.85rem",
+  fontWeight: 600,
+  color: colors.textSoft,
+};
+const askingHintStyle = { fontSize: "0.74rem", fontWeight: 400, color: colors.textFaint };
+const askingRowStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.35rem",
+  flexWrap: "wrap",
+};
+const askingFieldStyle = { ...input, padding: "0.42rem 0.55rem", fontSize: "0.85rem", boxSizing: "border-box" };
+const askingPriceStyle = { ...askingFieldStyle, width: "9rem" };
+const askingPyeongStyle = { ...askingFieldStyle, width: "4.5rem" };
+const askingPreviewStyle = {
+  fontSize: "0.82rem",
+  fontWeight: 700,
+  color: colors.accent,
+  minWidth: 0,
+};
+const agentNmStyle = { ...askingFieldStyle, flex: "1 1 9rem", minWidth: 0 };
+const agentTelStyle = { ...askingFieldStyle, flex: "1 1 8rem", minWidth: 0 };
+const agentMemoStyle = {
+  ...input,
+  width: "100%",
   padding: "0.5rem 0.6rem",
   fontSize: "0.85rem",
   resize: "vertical",

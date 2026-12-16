@@ -1,4 +1,4 @@
-import { fetchReview, fetchReviewFileBlob } from "../api";
+import { fetchReview, fetchReviewFileBlob, formatManwon } from "../api";
 import { REVIEW_ITEMS } from "./VisitReview";
 
 /*
@@ -260,6 +260,8 @@ function blocks({ review, note, shots, videoCount, photoTotal, cap }) {
     ${average ? `<tr class="sum"><th>평균</th><td class="avg">${esc(average)}점 · ${scored.length}개 항목</td></tr>` : ""}
   </table>
 
+  ${askingBlock(review)}
+
   <h2>한 줄평</h2>
   ${
     review && review.remark
@@ -292,6 +294,31 @@ function blocks({ review, note, shots, videoCount, photoTotal, cap }) {
       ? `<p class="empty" style="margin-top:8px">사진이 많아 ${cap}장까지만 담았습니다.</p>`
       : ""
   }`;
+}
+
+/**
+ * 호가와 중개사(2026-12-16). <b>적은 것이 없으면 칸 자체를 넣지 않는다</b> — 종이에
+ * 빈 표가 남으면 "못 들었다" 가 아니라 "기능이 고장 났다" 로 읽힌다.
+ */
+function askingBlock(review) {
+  if (!review) return "";
+  const price = Number(review.asking_price) || 0;
+  const pyeong = Number(review.asking_pyeong) || 0;
+  const rows = [];
+  if (price > 0) {
+    rows.push(
+      `<tr><th>호가</th><td class="avg">${esc(formatManwon(price))}${
+        pyeong ? ` · ${pyeong}평` : ""
+      }</td></tr>`
+    );
+  }
+  if (review.agent_nm) rows.push(`<tr><th>중개사무소</th><td>${esc(review.agent_nm)}</td></tr>`);
+  if (review.agent_tel) rows.push(`<tr><th>연락처</th><td>${esc(review.agent_tel)}</td></tr>`);
+  if (review.agent_memo) rows.push(`<tr><th>들은 말</th><td>${esc(review.agent_memo)}</td></tr>`);
+  if (!rows.length) return "";
+  return `
+  <h2>호가 · 중개사</h2>
+  <table>${rows.join("")}</table>`;
 }
 
 /** 첨부 목록에서 사진을 글자로 바꿔 담는다. 동영상은 개수만 센다. */

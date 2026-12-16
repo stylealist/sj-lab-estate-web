@@ -51,6 +51,7 @@ function MyEstate({
   reviewReady,
   reviewFileReady,
   reviewExtraReady,
+  reviewAskingReady,
   planReady,
   reloadKey,
   onSelectComplex,
@@ -208,6 +209,7 @@ function MyEstate({
           reviewReady={reviewReady}
           fileReady={reviewFileReady}
           extraReady={reviewExtraReady}
+          askingReady={reviewAskingReady}
           planReady={planReady}
           reloadKey={reloadKey}
           compact

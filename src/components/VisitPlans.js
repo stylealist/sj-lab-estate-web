@@ -72,6 +72,7 @@ function VisitPlans({
   reviewReady,
   fileReady,
   extraReady,
+  askingReady,
   reloadKey,
   compact = false,
   onlyUpcoming = false,
@@ -84,6 +85,11 @@ function VisitPlans({
   const [kakao, setKakao] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  /*
+    고치기 창은 **목록이 하나만** 들고 있는다(2026-12-16 사용자 요청: "임장계획을 수정하는
+    기능이 없어"). 줄마다 창을 하나씩 만들면 계획이 스무 개일 때 창도 스무 개가 그려진다.
+  */
+  const [editing, setEditing] = useState(null);
   const loggedIn = isLoggedIn();
   const kakaoReady = Boolean(kakao && kakao.ready && kakao.visit_notify_ready);
 
@@ -210,6 +216,7 @@ function VisitPlans({
         reviewReady={reviewReady}
         fileReady={fileReady}
         extraReady={extraReady}
+      askingReady={askingReady}
         /* 기록을 저장하면 그날 계획이 다녀옴으로 바뀌므로 **목록을 다시 읽는다** */
         onChanged={load}
         complex={{ aptNm: row.apt_nm, umdNm: row.umd_nm }}
@@ -247,6 +254,7 @@ function VisitPlans({
                   : null
               }
               onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
+              onEdit={() => setEditing(row)}
               review={renderReview(row)}
               onDone={() => changeStatus(row, "DONE")}
               onCancel={() => changeStatus(row, "CANCELED")}
@@ -255,6 +263,53 @@ function VisitPlans({
           ))}
         </ul>
       )}
+
+      {/*
+        **고치기 창**(2026-12-16). 단지 상세의 📅 와 같은 폼을 쓴다 — 적는 자리가 둘로
+        갈리면 한쪽에만 칸이 생긴다. 저장하면 목록을 다시 읽는다(날짜를 옮기면 갈 예정과
+        지난 일정 사이를 오가므로 그 줄만 바꿔서는 맞지 않는다).
+      */}
+      {editing &&
+        createPortal(
+          <div
+            style={backStyle}
+            role="dialog"
+            aria-modal="true"
+            aria-label="임장 계획 고치기"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setEditing(null);
+            }}
+          >
+            <div style={sheetStyle}>
+              <div style={sheetHeadStyle}>
+                <span style={sheetIconStyle} aria-hidden="true">
+                  📅
+                </span>
+                임장 계획 고치기
+                <button
+                  type="button"
+                  style={sheetCloseStyle}
+                  onClick={() => setEditing(null)}
+                  aria-label="닫기"
+                >
+                  ✕
+                </button>
+              </div>
+              <p style={sheetHintStyle}>
+                {editing.apt_nm || editing.apt_seq}
+                {editing.umd_nm ? ` · ${editing.umd_nm}` : ""} — 날짜를 바꾸면 그날로 옮깁니다.
+              </p>
+              <PlanForm
+                aptSeq={editing.apt_seq}
+                propertyType={editing.property_type || "apt"}
+                initial={editing}
+                onSaved={load}
+                onClose={() => setEditing(null)}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {!onlyUpcoming && past.length > 0 && (
         <>
@@ -267,6 +322,7 @@ function VisitPlans({
                 compact={compact}
                 dim
                 onOpen={onSelectComplex ? () => onSelectComplex(row) : null}
+                onEdit={() => setEditing(row)}
                 review={renderReview(row)}
                 onDone={
                   row.plan_status === "PLANNED"
@@ -294,6 +350,7 @@ function PlanRow({
   dim,
   notify,
   onOpen,
+  onEdit,
   review,
   onDone,
   onCancel,
@@ -358,7 +415,22 @@ function PlanRow({
         <span style={actionGroupStyle}>
           {onOpen && (
             <button type="button" style={miniStyle} onClick={onOpen} title="지도에서 이 단지를 봅니다">
+              <span style={miniIconStyle} aria-hidden="true">
+                📍
+              </span>
               해당 단지로 이동
+            </button>
+          )}
+          {/*
+            **고치기는 하는 일 쪽에 둔다**(2026-12-16). 날짜 · 시간 · 임장 포인트를 바꾸는
+            일이라 지우는 일과 섞이면 되돌릴 수 없는 일처럼 보인다.
+          */}
+          {onEdit && (
+            <button type="button" style={miniStyle} onClick={onEdit} title="날짜 · 시간 · 임장 포인트를 고칩니다">
+              <span style={miniIconStyle} aria-hidden="true">
+                ✏️
+              </span>
+              수정
             </button>
           )}
           {review}
@@ -475,6 +547,18 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
     setSaving(true);
     setError("");
     const body = { plan_date: date, plan_time: time || null, memo };
+    /*
+      **고치는 중이면 그 계획의 번호를 함께 보낸다**(2026-12-16). 저장은 (사람 · 단지 ·
+      날짜)로 덮어쓰므로 날짜를 바꾸면 새 계획이 생기고 옛 날짜가 그대로 남는다 — 고쳤는데
+      계획이 둘로 보인다. 번호를 받은 서버가 옛 날짜의 계획을 지운다.
+
+      **상태도 함께 보낸다.** 안 보내면 갈 예정으로 되돌아가, 다녀온 계획의 메모만
+      고쳐도 다녀옴 표시가 풀린다.
+    */
+    if (initial && initial.plan_id) {
+      body.from_plan_id = initial.plan_id;
+      if (initial.plan_status) body.plan_status = initial.plan_status;
+    }
     if (kakaoReady && kakao.linked) {
       body.notify_kakao = notifyKakao;
     }
@@ -783,7 +867,11 @@ const notifyOnStyle = {
     **세로로 늘어나라**로 뒤집혀 알림 줄이 부풀어 아래 줄을 덮었다.
   */
   flex: "0 0 auto",
-  padding: "0.18rem 0.5rem",
+  display: "inline-flex",
+  alignItems: "center",
+  height: "26px",
+  boxSizing: "border-box",
+  padding: "0 0.5rem",
   borderRadius: "999px",
   border: `1px solid ${colors.teal}`,
   background: colors.tealSoft,
@@ -897,14 +985,25 @@ const actionGroupEndStyle = {
   flex: "0 0 auto",
 };
 
+/*
+  **줄의 버튼 높이를 하나로 맞춘다**(2026-12-16 사용자 지적). 임장 기록하기(26px)만 키가
+  커서 한 줄에 높이가 두 가지로 보였다. 아이콘과 글자 사이는 좁게 둔다(0.18rem).
+*/
 const miniStyle = {
   ...ghostButton,
-  padding: "0.18rem 0.5rem",
+  gap: "0.18rem",
+  height: "26px",
+  boxSizing: "border-box",
+  padding: "0 0.5rem",
   borderRadius: "999px",
   fontSize: "0.72rem",
+  whiteSpace: "nowrap",
   border: `1px solid ${colors.lineStrong}`,
   background: colors.raised,
 };
+
+/* 버튼 안 아이콘 — 임장 기록하기의 📋 와 같은 크기 */
+const miniIconStyle = { fontSize: "0.8rem", lineHeight: 1 };
 
 /** 다녀옴 — 계획을 끝맺는 손잡이라 한 단 또렷하다 */
 const doneButtonStyle = {
@@ -921,7 +1020,9 @@ const doneButtonStyle = {
 */
 const quietStyle = {
   ...ghostButton,
-  padding: "0.18rem 0.5rem",
+  height: "26px",
+  boxSizing: "border-box",
+  padding: "0 0.5rem",
   borderRadius: "999px",
   fontSize: "0.7rem",
   border: `1px solid ${colors.line}`,

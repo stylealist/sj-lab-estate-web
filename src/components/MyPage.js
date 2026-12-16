@@ -9,6 +9,7 @@ import {
   fetchRecent,
   clearFavoriteTarget,
   formatCount,
+  formatManwon,
   formatManwonShort,
   isLoggedIn,
   removeFavorite,
@@ -21,7 +22,7 @@ import KakaoLink from "./KakaoLink";
 import TargetForm from "./TargetForm";
 import VisitPlans, { todayYmd } from "./VisitPlans";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
-import { REVIEW_ITEMS, Stars } from "./VisitReview";
+import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 
 /*
   **비교는 2~4개**다(왼쪽 패널과 같은 값). 하나는 비교가 아니고, 다섯 개부터는 가로로 다
@@ -61,6 +62,7 @@ function MyPage({
   reviewReady,
   reviewFileReady,
   reviewExtraReady,
+  reviewAskingReady,
   planReady,
   kakaoNotice,
   reloadKey,
@@ -210,15 +212,6 @@ function MyPage({
       rows.sort((a, b) => String(a.apt_nm || "").localeCompare(String(b.apt_nm || ""), "ko"));
     return rows;
   }, [favorites, sort, onlyNew]);
-
-  /** 관심에 담지 않고 메모만 남긴 단지 — 위 카드에 안 나오므로 따로 모아 준다. */
-  const noteOnly = useMemo(() => {
-    const favKeys = {};
-    favorites.forEach((row) => {
-      favKeys[row.apt_seq] = true;
-    });
-    return notes.filter((row) => !favKeys[row.apt_seq]);
-  }, [notes, favorites]);
 
   /** 점수 높은 순 — 안 매긴 기록(사진만 올린 것)은 뒤로 보낸다. */
   const sortedReviews = useMemo(
@@ -388,7 +381,6 @@ function MyPage({
           ...(planReady ? [["plan", "임장 계획", planCount]] : []),
           ...(reviewReady ? [["review", "임장 기록", reviews.length]] : []),
           ["favorite", "관심 단지", favorites.length],
-          ["note", "메모만", noteOnly.length],
           ["recent", "최근 본", recent.length],
         ].map(([key, text, count]) => (
           <button
@@ -485,7 +477,9 @@ function MyPage({
             <h2 style={sectionTitleStyle}>
               임장 기록 <span style={countStyle}>{reviews.length}</span>
             </h2>
-            <span style={hintStyle}>단지 상세의 📋 단추에서 남깁니다.</span>
+            <span style={hintStyle}>
+            카드의 수정으로 이 자리에서 고칩니다. 새 기록은 단지 상세의 📋 에서 남깁니다.
+          </span>
           </div>
           {reviews.length === 0 ? (
             <div style={emptyStyle}>
@@ -496,7 +490,30 @@ function MyPage({
           ) : (
             <div style={gridStyle}>
               {sortedReviews.map((row) => (
-                <ReviewCard key={row.apt_seq} row={row} onOpen={() => onSelectComplex(row)} />
+                <ReviewCard
+                  key={row.apt_seq}
+                  row={row}
+                  onOpen={() => onSelectComplex(row)}
+                  /*
+                    **이 자리에서 고친다**(2026-12-16 사용자 요청: "임장기록을 수정하는
+                    기능이 없어"). 종전에는 카드를 누르면 지도로 넘어가 거기서 다시 📋 를
+                    눌러야 했다 — 모아 놓고 보는 화면에서 고치려면 화면을 떠나야 했다.
+                    창은 임장 계획 줄과 **같은 조각**을 쓴다(`VisitReview`).
+                  */
+                  edit={
+                    <VisitReview
+                      propertyType={row.property_type || "apt"}
+                      aptSeq={row.apt_seq}
+                      reviewReady={reviewReady}
+                      fileReady={reviewFileReady}
+                      extraReady={reviewExtraReady}
+                      askingReady={reviewAskingReady}
+                      complex={{ aptNm: row.apt_nm, umdNm: row.umd_nm }}
+                      onChanged={load}
+                      label="수정"
+                    />
+                  }
+                />
               ))}
             </div>
           )}
@@ -520,33 +537,12 @@ function MyPage({
             reviewReady={reviewReady}
             fileReady={reviewFileReady}
             extraReady={reviewExtraReady}
+            askingReady={reviewAskingReady}
             planReady={planReady}
             reloadKey={reloadKey}
             onSelectComplex={onSelectComplex}
             onChanged={handlePlanChanged}
           />
-        </section>
-      )}
-
-      {tab === "note" && (
-        <section style={sectionStyle}>
-          <div style={sectionHeadStyle}>
-            <h2 style={sectionTitleStyle}>
-              메모만 남긴 단지 <span style={countStyle}>{noteOnly.length}</span>
-            </h2>
-            <span style={hintStyle}>관심에 담지 않았지만 메모가 있는 단지입니다.</span>
-          </div>
-          <div style={gridStyle}>
-            {noteOnly.map((row) => (
-              <FavoriteCard
-                key={row.apt_seq}
-                row={row}
-                onOpen={() => onSelectComplex(row)}
-                onKeep={() => keep(row)}
-                onSaveNote={(text) => persistNote(row.apt_seq, text)}
-              />
-            ))}
-          </div>
         </section>
       )}
 
@@ -631,12 +627,23 @@ export default MyPage;
  * 사진은 여기서 받아 오지 않는다 — 카드가 수십 개일 수 있어 한 번에 다 받으면 화면이 멎는다.
  * 자세히 보려면 카드를 눌러 단지로 들어간다.
  */
-function ReviewCard({ row, onOpen }) {
+function ReviewCard({ row, onOpen, edit }) {
   const avg = row.score_avg == null ? null : Number(row.score_avg);
   const photos = Number(row.photo_count) || 0;
   const videos = Number(row.video_count) || 0;
+  /*
+    **카드 전체를 단추로 두지 않는다**(2026-12-16). 고치기 단추가 안에 들어오는데
+    단추 안의 단추는 브라우저가 받아 주지 않는다. 본문만 누르는 자리로 두고 단추는
+    아래 줄에 세운다.
+  */
   return (
-    <button type="button" style={reviewCardStyle} onClick={onOpen} title="지도에서 이 단지 열기">
+    <div style={reviewCardStyle}>
+      <button
+        type="button"
+        style={reviewBodyStyle}
+        onClick={onOpen}
+        title="지도에서 이 단지 열기"
+      >
       <div style={reviewHeadStyle}>
         <span style={reviewNameStyle}>{row.apt_nm || row.apt_seq}</span>
         {avg != null && (
@@ -660,6 +667,17 @@ function ReviewCard({ row, onOpen }) {
           </div>
         ))}
       </dl>
+      {/*
+        호가(2026-12-16). **점수 줄 아래, 한 줄평 위**에 둔다 — 임장에서 들은 값이라
+        내가 적은 글과 한 묶음이다. 안 적었으면 줄을 그리지 않는다.
+      */}
+      {row.asking_price ? (
+        <p style={reviewAskingStyle}>
+          호가 {formatManwon(Number(row.asking_price))}
+          {row.asking_pyeong ? ` · ${row.asking_pyeong}평` : ""}
+          {row.agent_nm ? <span style={reviewAgentStyle}>{` · ${row.agent_nm}`}</span> : null}
+        </p>
+      ) : null}
       {row.remark && <p style={reviewRemarkStyle}>{row.remark}</p>}
       {(photos > 0 || videos > 0) && (
         <p style={reviewFileStyle}>
@@ -668,7 +686,9 @@ function ReviewCard({ row, onOpen }) {
           {videos > 0 && `동영상 ${videos}개`}
         </p>
       )}
-    </button>
+      </button>
+      {edit && <div style={reviewActionsStyle}>{edit}</div>}
+    </div>
   );
 }
 
@@ -1465,16 +1485,50 @@ const tabCountStyle = { fontSize: "0.74rem", fontVariantNumeric: "tabular-nums",
 const hiddenStyle = { display: "none" };
 
 const reviewCardStyle = {
-  display: "block",
+  display: "flex",
+  flexDirection: "column",
   width: "100%",
-  textAlign: "left",
   padding: "0.85rem 0.95rem 0.9rem",
   borderRadius: "12px",
   border: `1px solid ${colors.line}`,
   background: colors.surface,
   color: colors.text,
+};
+
+/** 카드 본문 — 누르면 지도에서 그 단지를 연다. 테두리·바탕은 카드가 들고 있다. */
+const reviewBodyStyle = {
+  /*
+    **내용을 위에 붙인다**(2026-12-16 사용자 화면에서 확인). 버튼은 키가 늘면 안의 내용을
+    **세로 가운데**로 모으므로, 옆 카드보다 짧은 카드는 단지 이름이 아래로 처졌다.
+    세로 flex 로 두고 위에서부터 쌓는다.
+  */
+  display: "flex",
+  flexDirection: "column",
+  justifyContent: "flex-start",
+  alignItems: "stretch",
+  width: "100%",
+  /*
+    본문이 남는 높이를 채운다. 한 줄에 선 카드들은 키가 같아지는데, 본문이 짧은 카드는
+    수정 단추가 중간에 떠 옆 카드와 줄이 맞지 않았다(2026-12-16 확인).
+  */
+  flex: "1 0 auto",
+  textAlign: "left",
+  padding: "0 0 0.6rem",
+  border: "none",
+  background: "transparent",
+  color: "inherit",
+  font: "inherit",
   fontFamily: "inherit",
   cursor: "pointer",
+};
+
+/** 고치기 단추 줄 — 본문과 선 하나로 가른다(누르는 자리가 다르다는 표시). */
+const reviewActionsStyle = {
+  display: "flex",
+  justifyContent: "flex-end",
+  gap: "0.4rem",
+  paddingTop: "0.5rem",
+  borderTop: `1px solid ${colors.line}`,
 };
 
 const reviewHeadStyle = {
@@ -1503,6 +1557,14 @@ const reviewKeyStyle = { margin: 0, fontSize: "0.74rem", color: colors.textFaint
 const reviewValStyle = { margin: 0 };
 const dashStyle = { fontSize: "0.78rem", color: colors.textFaint };
 
+const reviewAskingStyle = {
+  margin: "0.35rem 0 0",
+  fontSize: "0.78rem",
+  fontWeight: 700,
+  color: colors.accent,
+  overflowWrap: "anywhere",
+};
+const reviewAgentStyle = { fontWeight: 400, color: colors.textFaint };
 const reviewRemarkStyle = {
   margin: "0.55rem 0 0",
   fontSize: "0.8rem",

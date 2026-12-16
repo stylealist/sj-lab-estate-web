@@ -84,6 +84,7 @@ function ComplexDetail({
   reviewReady,
   reviewFileReady,
   reviewExtraReady,
+  reviewAskingReady,
   planReady,
   onMemberChanged,
 }) {
@@ -458,6 +459,7 @@ function ComplexDetail({
             reviewReady={reviewReady}
             fileReady={reviewFileReady}
             extraReady={reviewExtraReady}
+            askingReady={reviewAskingReady}
             onChanged={handleMemberChanged}
             openSignal={reviewOpenSignal}
             /* 보고서 머리말에 넣을 값 — 여기서 이미 들고 있으므로 다시 묻지 않는다 */
