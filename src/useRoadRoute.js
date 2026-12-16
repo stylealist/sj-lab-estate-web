@@ -69,6 +69,13 @@ export default function useRoadRoute(route, mode) {
   }, [key]);
 
   if (!key) return { status: "idle" };
+  /*
+    받아 둔 길은 **이 자리에서 바로** 꺼낸다(2026-12-16 사용자 지적: "걷기, 차로 바꿀 때 직선이
+    잠깐 나왔다가 사라진다"). 위의 effect 를 거쳐 꺼내면 방법을 바꾼 첫 그림에서는 아직 앞
+    상태라 "받는 중" 으로 한 번 그려지고, 그 사이 지도에 직선이 보였다.
+  */
+  const hit = cacheRef.current.get(key);
+  if (hit) return hit;
   if (state.key !== key) return { status: "loading" };
   return state;
 }

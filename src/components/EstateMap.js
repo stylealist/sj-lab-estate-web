@@ -1232,7 +1232,9 @@ function EstateMap({
     */
     const legs = (routeRoad && Array.isArray(routeRoad.legs) && routeRoad.legs) || [];
     const roadFeatures = [];
-    for (let i = 1; i < coords.length; i += 1) {
+    // 길을 받는 중이고 앞서 받은 길도 없으면 선을 그리지 않는다(직선이 잠깐 비쳤다 사라지지 않게)
+    const pending = Boolean(routeRoad && routeRoad.pending);
+    for (let i = 1; i < coords.length && !pending; i += 1) {
       const leg = legs.find((item) => item.to_index === i);
       const path = leg && leg.ok && Array.isArray(leg.path) ? leg.path : null;
       if (path && path.length >= 2) {

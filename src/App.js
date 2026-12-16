@@ -233,6 +233,23 @@ function App() {
   const [roadReady, setRoadReady] = useState(false);
   const [routeMode, setRouteMode] = useState("walk");
   const roadRoute = useRoadRoute(visitRoute, roadReady ? routeMode : "line");
+  /*
+    지도에 넘길 길. **새 길을 받는 동안 직선으로 돌아가지 않게** 한다(2026-12-16 사용자 지적:
+    "걷기, 차로 바꿀 때 직선이 잠깐 나왔다가 사라진다"). 같은 동선에서 받아 둔 길이 있으면 새
+    길이 올 때까지 그것을 두고, 아직 하나도 없으면 선 없이 번호 핀만 그린다(`pending`).
+    직선은 직선을 고르거나 길찾기가 실패했을 때만 그린다.
+  */
+  const lastRoadRef = useRef(null);
+  if (roadRoute.status === "ok" && visitRoute) {
+    lastRoadRef.current = { at: visitRoute.at, data: roadRoute.data };
+  }
+  let mapRoad = null;
+  if (roadRoute.status === "ok") {
+    mapRoad = roadRoute.data;
+  } else if (roadRoute.status === "loading") {
+    const last = lastRoadRef.current;
+    mapRoad = last && visitRoute && last.at === visitRoute.at ? last.data : { pending: true, legs: [] };
+  }
   // 단지 핀 준비 상태(좌표 수집 진행률). 지도가 알려 준다.
   const [pinInfo, setPinInfo] = useState(null);
   // 지도 핀 거르개(평형·가격·연식)와 "몇 개 중 몇 개" 표시용 숫자.
@@ -923,7 +940,7 @@ function App() {
               onPinCount={setPinCount}
               memberMarks={memberMarks}
               visitRoute={visitRoute}
-              routeRoad={roadRoute.status === "ok" ? roadRoute.data : null}
+              routeRoad={mapRoad}
               /*
                 동선을 화면에 맞출 때 비울 가장자리. 큰 화면은 왼쪽에 패널 + 카드(320px)가 있다.
                 폰은 아래에 카드(지도의 42%까지)가, **위에 검색창과 오른쪽 도구 묶음**(배경지도 ·

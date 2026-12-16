@@ -69,7 +69,8 @@ export default function RouteCard({
       : 0;
 
   let foot = "거리는 직선거리입니다. 실제로 걷거나 차로 가는 길은 이보다 깁니다.";
-  if (data) {
+  // 받는 중에도 직선 문구로 바뀌지 않게 한다(곧 실제 길이 온다)
+  if (data || roadState === "loading") {
     foot = "TMAP 길찾기로 찾은 길입니다. 시간은 지금 계산한 값이라 임장 날과 다를 수 있습니다.";
   }
 
@@ -129,6 +130,9 @@ export default function RouteCard({
           if (index > 0) {
             if (leg && leg.ok) {
               legText = `${MODE_VERB[mode]} ${formatDuration(leg.time_s)} · ${formatDistance(leg.distance_m)}`;
+            } else if (roadState === "loading") {
+              // 받는 중에는 직선 거리를 적지 않는다 — 곧 바뀔 숫자가 비쳤다 사라진다
+              legText = "길을 찾는 중…";
             } else if (leg && !leg.ok) {
               legText = `직선 ${formatDistance(stop.legM)} · 길을 찾지 못했습니다`;
               legWarn = true;
