@@ -8,7 +8,9 @@ import XYZ from "ol/source/XYZ";
 import GeoJSON from "ol/format/GeoJSON";
 import Feature from "ol/Feature";
 import Point from "ol/geom/Point";
-import { Fill, Icon, Stroke, Style, Text } from "ol/style";
+import LineString from "ol/geom/LineString";
+import { containsExtent, createEmpty as createEmptyExtent, extend as extendExtent } from "ol/extent";
+import { Circle as CircleStyle, Fill, Icon, Stroke, Style, Text } from "ol/style";
 import { fromLonLat } from "ol/proj";
 import { defaults as defaultControls } from "ol/control/defaults";
 import {
@@ -165,6 +167,14 @@ function EstateMap({
   filterSlot,
   facilityKinds,
   onFacilityCounts,
+  /*
+    같은 날 임장 동선(2026-12-16). `{ stops, at }` — 돌 순서대로 번호 핀과 점선을 그리고
+    그 범위가 다 보이게 지도를 맞춘다. `null` 이면 지운다.
+  */
+  visitRoute,
+  routeRoad,
+  // 동선을 화면에 맞출 때 비워 둘 가장자리(px, [위, 오른쪽, 아래, 왼쪽]) — 패널·카드를 피한다
+  routePadding,
   // 헤더가 접히고 펴지는 동안이면 true — 그동안 그림판 크기를 묶어 둔다(아래 설명)
   frozen,
   // 지도 위 오른쪽 도구 묶음을 이만큼 아래에서 시작한다(폰에서 검색창 줄을 피한다)
@@ -188,6 +198,16 @@ function EstateMap({
   const facilitySourceRef = useRef(new VectorSource());
   // 고른 단지의 테두리(연속지적도 필지). 한 번에 하나만 담는다 — 폴리곤이 무겁다
   const boundarySourceRef = useRef(new VectorSource());
+  // 같은 날 임장 동선(번호 핀 + 점선). 한 번에 하루치만 담는다
+  const routeSourceRef = useRef(new VectorSource());
+  /*
+    동선에 맞춰 지도를 옮겼는지. 지도가 막 뜬 뒤 잠깐은 줌이 핀 선 아래로 내려가면 처음 줌으로
+    되돌리는데(아래 `keepEntryZoom`), 내 임장 노트에서 "동선 보기" 로 넘어오면 **지도가 뜨자마자**
+    넓은 범위로 맞추므로 그 되돌림이 동선을 망가뜨린다. 동선이 옮긴 것이면 되돌리지 않는다.
+  */
+  const routeFitRef = useRef(false);
+  // 마지막으로 지도를 맞춘 동선(`at`). 걷기 ↔ 차를 바꿀 때 다시 맞추지 않으려고 둔다
+  const routeFitKeyRef = useRef("");
   // 핀 재시도 타이머(화면을 떠나면 끈다)
   const retryTimerRef = useRef(null);
   // 마지막으로 받은 핀 질의(종류·영역·기간)와 그때 받은 단지 키 — 같은 화면을 두 번 받지 않게 한다
@@ -443,9 +463,18 @@ function EstateMap({
       declutter: true,
       zIndex: 8,
     });
+    /*
+      임장 동선(2026-12-16) — **단지 핀보다 위**에 둔다. 동선을 켰다는 것은 지금 그 순서를
+      보겠다는 뜻이라 번호가 가격 말풍선에 가리면 안 된다. 몇 곳뿐이라 정리(declutter)도 걸지 않는다.
+    */
+    const routeLayer = new VectorLayer({
+      source: routeSourceRef.current,
+      style: routeStyle,
+      zIndex: 12,
+    });
     layersRef.current = {
       sido: sidoLayer, sgg: sggLayer, emd: emdLayer, pin: pinLayer,
-      boundary: boundaryLayer, facility: facilityLayer,
+      boundary: boundaryLayer, facility: facilityLayer, route: routeLayer,
     };
 
     // 배경지도 세 가지(2026-11-25 사용자 요청). 한 번 만들어 두고 **보이기만 바꾼다** —
@@ -467,6 +496,7 @@ function EstateMap({
         boundaryLayer,
         facilityLayer,
         pinLayer,
+        routeLayer,
       ],
       // 기본 위치는 화면 기본 지역(서울 강남구). 줌은 단지가 보이는 14에서 시작한다.
       view: new View({
@@ -644,7 +674,7 @@ function EstateMap({
         map.un("moveend", keepEntryZoom);
         return;
       }
-      if (correctingZoom) return;
+      if (correctingZoom || routeFitRef.current) return;
       const current = map.getView().getZoom();
       if (showsApartmentZoom(current)) return;
       correctingZoom = true;
@@ -1182,6 +1212,96 @@ function EstateMap({
   }, [complexFocus]);
 
   /**
+   * 같은 날 임장 동선을 그린다(2026-12-16).
+   *
+   * <p>번호 핀은 단지를 누른 것과 같이 동작한다(`apt_seq` 를 들고 있어 위의 클릭 처리가 그대로
+   * 그 단지를 연다). 그린 뒤에는 **모든 곳이 보이게** 지도를 맞춘다 — 한 곳만 보이면 동선이
+   * 아니다. 한 곳뿐이면 그 자리로 옮기기만 한다.
+   */
+  useEffect(() => {
+    const source = routeSourceRef.current;
+    source.clear();
+    const stops = (visitRoute && visitRoute.stops) || [];
+    if (stops.length === 0) return;
+    const coords = stops.map((stop) => fromLonLat([stop.point.lon, stop.point.lat]));
+    const features = [];
+    /*
+      실제 길(2026-12-16)이 있으면 구간마다 그 길을 **실선**으로 그린다. 길을 못 찾은 구간과
+      길찾기를 쓰지 않을 때는 지금처럼 두 단지를 **점선 직선**으로 잇는다 — 선 모양만 봐도
+      어느 구간이 실제 길인지 알 수 있다.
+    */
+    const legs = (routeRoad && Array.isArray(routeRoad.legs) && routeRoad.legs) || [];
+    const roadFeatures = [];
+    for (let i = 1; i < coords.length; i += 1) {
+      const leg = legs.find((item) => item.to_index === i);
+      const path = leg && leg.ok && Array.isArray(leg.path) ? leg.path : null;
+      if (path && path.length >= 2) {
+        const line = new Feature(
+          new LineString([coords[i - 1], ...path.map((p) => fromLonLat(p)), coords[i]])
+        );
+        line.set("route_road", true);
+        roadFeatures.push(line);
+      } else {
+        const line = new Feature(new LineString([coords[i - 1], coords[i]]));
+        line.set("route_line", true);
+        features.push(line);
+      }
+    }
+    features.push(...roadFeatures);
+    stops.forEach((stop, i) => {
+      const feature = new Feature(new Point(coords[i]));
+      feature.setProperties({
+        route_order: stop.order,
+        apt_seq: stop.apt_seq,
+        apt_nm: stop.apt_nm,
+        umd_nm: stop.umd_nm,
+      });
+      features.push(feature);
+    });
+    source.addFeatures(features);
+
+    const map = mapRef.current;
+    if (!map) return;
+    const view = map.getView();
+    /*
+      지도를 맞추는 것은 **동선을 새로 열 때 한 번**이다. 걷기 ↔ 차를 바꿀 때마다 다시 맞추면
+      사용자가 옮겨 둔 화면이 튄다. 다만 실제 길이 화면 밖으로 크게 돌아 나가면(강을 건너는
+      다리 등) 그때만 한 번 더 넓힌다.
+    */
+    const fitKey = String(visitRoute.at);
+    if (routeFitKeyRef.current === fitKey) {
+      if (roadFeatures.length === 0) return;
+      const roadExtent = createEmptyExtent();
+      roadFeatures.forEach((f) => extendExtent(roadExtent, f.getGeometry().getExtent()));
+      const size = map.getSize();
+      if (!size || containsExtent(view.calculateExtent(size), roadExtent)) return;
+      view.fit(source.getExtent(), {
+        padding: routePadding || [80, 80, 80, 80],
+        duration: 450,
+        maxZoom: 16,
+      });
+      return;
+    }
+    routeFitKeyRef.current = fitKey;
+    routeFitRef.current = true;
+    if (coords.length === 1) {
+      view.animate({
+        center: coords[0],
+        zoom: Math.max(view.getZoom() || 0, COMPLEX_FOCUS_ZOOM),
+        duration: 450,
+      });
+      return;
+    }
+    view.fit(source.getExtent(), {
+      padding: routePadding || [80, 80, 80, 80],
+      duration: 450,
+      maxZoom: 16,
+    });
+    // 같은 날을 다시 눌러도 다시 맞춘다(`at`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visitRoute, routeRoad]);
+
+  /**
    * "이 배율에서는 아파트가 보이지 않는다"는 토스트(2026-11-11 사용자 요청).
    *
    * <p><b>넘어간 순간에만 한 번 띄운다.</b> 줌이 낮은 동안 계속 붙여 두면, 지역 시세를 보려고
@@ -1661,6 +1781,42 @@ function regionStyle(feature, range) {
  * 알겠는데 얼마인지는 알 수 없어, 서버가 테두리와 함께 준 `area_m2` 를 적는다. 지도 라벨은
  * 좁으므로 "1.2만㎡" 로 줄이고, 정확한 값(㎡·평)은 왼쪽 상세 패널에 적는다.
  */
+/*
+  임장 동선 모양(2026-12-16). 점선은 흰 밑줄 위에 파란 점선을 얹어 어느 배경지도(위성·지형)에서도
+  보이게 한다. 번호 핀은 파란 원에 흰 숫자다 — 가격 말풍선(사각)과 모양이 달라 섞여 읽히지 않는다.
+*/
+const ROUTE_LINE_STYLE = [
+  new Style({ stroke: new Stroke({ color: "rgba(255, 255, 255, 0.9)", width: 6 }) }),
+  new Style({ stroke: new Stroke({ color: "#2563eb", width: 3, lineDash: [8, 7] }) }),
+];
+// 실제 길 — 흰 테두리 위에 진한 파랑 실선(점선 직선과 한눈에 갈리게)
+const ROUTE_ROAD_STYLE = [
+  new Style({ stroke: new Stroke({ color: "rgba(255, 255, 255, 0.95)", width: 7 }) }),
+  new Style({ stroke: new Stroke({ color: "#1d4ed8", width: 4, lineCap: "round", lineJoin: "round" }) }),
+];
+const routePointStyles = {};
+function routeStyle(feature) {
+  if (feature.get("route_road")) return ROUTE_ROAD_STYLE;
+  if (feature.get("route_line")) return ROUTE_LINE_STYLE;
+  const order = feature.get("route_order");
+  if (!routePointStyles[order]) {
+    routePointStyles[order] = new Style({
+      image: new CircleStyle({
+        radius: 14,
+        fill: new Fill({ color: "#2563eb" }),
+        stroke: new Stroke({ color: "#ffffff", width: 3 }),
+      }),
+      text: new Text({
+        text: String(order),
+        font: "700 13px system-ui, sans-serif",
+        fill: new Fill({ color: "#ffffff" }),
+      }),
+      zIndex: 100 - Number(order || 0),
+    });
+  }
+  return routePointStyles[order];
+}
+
 function boundaryStyle(feature) {
   const area = Number(feature.get("area_m2"));
   const label = area > 0 ? formatAreaShort(area) : "";

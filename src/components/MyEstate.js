@@ -55,6 +55,8 @@ function MyEstate({
   planReady,
   reloadKey,
   onSelectComplex,
+  // 같은 날 동선 보기(2026-12-16). 일정 탭에서 쓴다
+  onShowRoute,
 }) {
   const [view, setView] = useState("favorite");
   const [favorites, setFavorites] = useState([]);
@@ -215,6 +217,7 @@ function MyEstate({
           compact
           onlyUpcoming
           onSelectComplex={onSelectComplex}
+          onShowRoute={onShowRoute}
           onChanged={applyPlanCount}
         />
       )}

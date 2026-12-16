@@ -13,6 +13,7 @@ import {
   fetchFavorites,
   fetchMapFacilities,
   fetchMemberStatus,
+  fetchRouteStatus,
   fetchNotes,
   fetchReviews,
   isLoggedIn,
@@ -31,6 +32,9 @@ import ComplexSearch from "./components/ComplexSearch";
 import PinFilter, { EMPTY_PIN_FILTER } from "./components/PinFilter";
 import FacilityLayers from "./components/FacilityLayers";
 import MyEstate from "./components/MyEstate";
+import RouteCard from "./components/RouteCard";
+import { buildRoute } from "./visitRoute";
+import useRoadRoute from "./useRoadRoute";
 import MyPage from "./components/MyPage";
 import MinePopover from "./components/MinePopover";
 import { colors } from "./theme";
@@ -217,6 +221,18 @@ function App() {
    * 같은 단지를 다시 눌러도 동작하도록 시각(`at`)을 함께 담는다.
    */
   const [complexFocus, setComplexFocus] = useState(null);
+  /*
+    같은 날 임장 동선(2026-12-16). `{ date, stops, missing, totalM, orderBy, at }` 이고
+    지도(번호 핀 · 점선)와 아래 카드가 함께 읽는다. 닫으면 `null`.
+  */
+  const [visitRoute, setVisitRoute] = useState(null);
+  /*
+    동선의 실제 길(2026-12-16). 서버에 길찾기 키가 있을 때만 걷기 · 차를 고를 수 있고,
+    없으면 지금처럼 직선만 보인다. 고른 방법은 다른 날 동선을 열어도 그대로 둔다.
+  */
+  const [roadReady, setRoadReady] = useState(false);
+  const [routeMode, setRouteMode] = useState("walk");
+  const roadRoute = useRoadRoute(visitRoute, roadReady ? routeMode : "line");
   // 단지 핀 준비 상태(좌표 수집 진행률). 지도가 알려 준다.
   const [pinInfo, setPinInfo] = useState(null);
   // 지도 핀 거르개(평형·가격·연식)와 "몇 개 중 몇 개" 표시용 숫자.
@@ -357,6 +373,12 @@ function App() {
       .then((data) => setFacilityReady(Boolean(data && data.ready)))
       .catch(() => setFacilityReady(false));
   }, [propertyType]);
+
+  useEffect(() => {
+    fetchRouteStatus()
+      .then((info) => setRoadReady(Boolean(info && info.ready)))
+      .catch(() => setRoadReady(false));
+  }, []);
 
   useEffect(() => {
     fetchMemberStatus()
@@ -702,6 +724,21 @@ function App() {
   );
 
   /**
+   * 일정에서 "동선 보기" 를 누르면(2026-12-16) 그날 계획으로 순서를 정하고 지도로 간다.
+   *
+   * <p>내 임장 노트 화면에서 누르면 지도 화면으로 넘어간다. **폰에서는 패널을 접는다** —
+   * 폰의 패널은 지도를 덮는 창이라 펴 둔 채로는 동선이 보이지 않는다.
+   */
+  const handleShowRoute = useCallback(
+    ({ date, rows }) => {
+      setVisitRoute({ date, ...buildRoute(rows), at: Date.now() });
+      setPage("data");
+      if (isPhone) setPanelOpen(false);
+    },
+    [isPhone]
+  );
+
+  /**
    * 지도 위 "내 단지" 팝업을 열 때 — 목록을 받아 온다.
    *
    * <p>이미 받아 둔 것이 그대로면(그 사이 담기·메모가 바뀌지 않았으면) 다시 부르지 않는다.
@@ -860,6 +897,7 @@ function App() {
             reloadKey={memberReload}
             onChanged={() => setMemberReload((prev) => prev + 1)}
             onSelectComplex={handleSelectComplexFromMyPage}
+            onShowRoute={handleShowRoute}
           />
         )}
 
@@ -884,6 +922,22 @@ function App() {
               pinFilter={pinFilter}
               onPinCount={setPinCount}
               memberMarks={memberMarks}
+              visitRoute={visitRoute}
+              routeRoad={roadRoute.status === "ok" ? roadRoute.data : null}
+              /*
+                동선을 화면에 맞출 때 비울 가장자리. 큰 화면은 왼쪽에 패널 + 카드(320px)가 있다.
+                폰은 아래에 카드(지도의 42%까지)가, **위에 검색창과 오른쪽 도구 묶음**(배경지도 ·
+                조건 · 주변시설)이 있어 그 아래부터 쓴다 — 처음에는 위 여백을 검색창만큼만 줘서
+                3번 핀이 도구 묶음 밑에 숨었다(390px 실측).
+              */
+              routePadding={
+                isPhone
+                  ? /* 왼쪽은 패널 손잡이(24px)보다 넓게 — 30 이면 430px 에서 1번 핀이 손잡이에 반쯤 가렸다 */
+                    [searchRowHeight + 190, 40, Math.round(window.innerHeight * 0.4) + 16, 60]
+                  : /* 카드는 지도 **아래쪽**에 있으므로 아래로 피한다. 왼쪽으로 피하면 태블릿(768px)
+                       에서 패널 + 카드 폭이 지도 폭보다 커져 핀이 화면 밖으로 나갔다(실측) */
+                    [90, 90, 320, mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone) + 40]
+              }
               /* 조건은 **지도 오른쪽 위, 배경지도 아래**에 둔다(2026-11-27 사용자 요청).
                  검색창 옆에 있을 때는 "찾는 것"과 "거르는 것"이 한 줄에 섞여 보였다.
                  값은 여기(App)가 들고 있고 지도는 자리만 내준다 — 거르기는 화면에서 한다. */
@@ -958,6 +1012,7 @@ function App() {
                   planReady={planReady}
                   reloadKey={memberReload}
                   onSelectComplex={handleSelectComplexFromSearch}
+                  onShowRoute={handleShowRoute}
                 />
               }
               onToggle={() => setPanelOpen((prev) => !prev)}
@@ -1025,6 +1080,19 @@ function App() {
                 />
               </div>
             </div>
+
+            {/* 같은 날 임장 동선 카드(2026-12-16). 패널 바로 오른쪽 아래 · 폰에서는 화면 아래 */}
+            <RouteCard
+              route={visitRoute}
+              left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
+              isPhone={isPhone}
+              roadReady={roadReady}
+              mode={roadReady ? routeMode : "line"}
+              road={roadRoute}
+              onModeChange={setRouteMode}
+              onSelectStop={handleSelectComplexFromSearch}
+              onClose={() => setVisitRoute(null)}
+            />
           </div>
         ))}
       </main>

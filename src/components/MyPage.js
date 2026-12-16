@@ -69,6 +69,8 @@ function MyPage({
   reloadKey,
   onChanged,
   onSelectComplex,
+  // 같은 날 동선 보기(2026-12-16). 누르면 지도로 넘어가 그날 동선을 그린다
+  onShowRoute,
 }) {
   const [favorites, setFavorites] = useState([]);
   const [notes, setNotes] = useState([]);
@@ -542,6 +544,7 @@ function MyPage({
             planReady={planReady}
             reloadKey={reloadKey}
             onSelectComplex={onSelectComplex}
+            onShowRoute={onShowRoute}
             onChanged={handlePlanChanged}
           />
         </section>

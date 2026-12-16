@@ -78,6 +78,11 @@ function VisitPlans({
   onlyUpcoming = false,
   onSelectComplex,
   onChanged,
+  /*
+    같은 날 동선 보기(2026-12-16). 받으면 그날 두 곳 이상인 날짜 위에 "동선 보기" 줄이
+    생긴다. 지도에 그리는 일은 받는 쪽(App)이 한다.
+  */
+  onShowRoute,
 }) {
   const [items, setItems] = useState([]);
   const itemsRef = useRef(items);
@@ -240,7 +245,32 @@ function VisitPlans({
 
       {upcoming.length > 0 && (
         <ul style={listStyle}>
-          {upcoming.map((row) => (
+          {upcoming.map((row, idx) => {
+            /*
+              **같은 날 두 곳 이상이면 그 날 첫 줄 위에 동선 줄을 둔다**(2026-12-16).
+              목록이 이미 날짜 순이라 앞 줄과 날짜가 다를 때가 그 날의 첫 줄이다.
+            */
+            const first = idx === 0 || upcoming[idx - 1].plan_date !== row.plan_date;
+            const sameDay = first ? upcoming.filter((item) => item.plan_date === row.plan_date) : null;
+            return (
+            <React.Fragment key={row.plan_id}>
+            {first && onShowRoute && sameDay.length >= 2 && (
+              <li style={routeBarStyle}>
+                <span style={routeBarTextStyle}>
+                  <b style={routeBarDateStyle}>{formatPlanDate(row.plan_date)}</b>
+                  {sameDay.length}곳을 봅니다
+                </span>
+                <button
+                  type="button"
+                  style={routeButtonStyle}
+                  onClick={() => onShowRoute({ date: row.plan_date, rows: sameDay })}
+                  title="그날 갈 단지를 지도에 순서대로 잇습니다"
+                >
+                  <span aria-hidden="true">🗺️</span>
+                  동선 보기
+                </button>
+              </li>
+            )}
             <PlanRow
               key={row.plan_id}
               row={row}
@@ -260,7 +290,9 @@ function VisitPlans({
               onCancel={() => changeStatus(row, "CANCELED")}
               onDelete={() => removePlan(row)}
             />
-          ))}
+            </React.Fragment>
+            );
+          })}
         </ul>
       )}
 
@@ -846,6 +878,38 @@ export function VisitPlanButton({
 }
 
 const listStyle = { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "0.35rem" };
+
+/* 같은 날 동선 줄(2026-12-16). 계획 줄과 구분되게 테두리 없이 옅은 바탕만 깐다 */
+const routeBarStyle = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "0.5rem",
+  flexWrap: "wrap",
+  marginTop: "0.2rem",
+  padding: "0.3rem 0.35rem 0.3rem 0.6rem",
+  borderRadius: "8px",
+  background: colors.accentSoft,
+};
+const routeBarTextStyle = { fontSize: "0.78rem", color: colors.textSoft, minWidth: 0 };
+const routeBarDateStyle = { color: colors.text, fontWeight: 700, marginRight: "0.35rem" };
+const routeButtonStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.25rem",
+  height: "26px",
+  boxSizing: "border-box",
+  padding: "0 0.6rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.accentSolid}`,
+  background: colors.accentSolid,
+  color: "#fff",
+  fontSize: "0.74rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  whiteSpace: "nowrap",
+  cursor: "pointer",
+};
 
 const rowStyle = {
   display: "flex",

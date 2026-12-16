@@ -376,6 +376,14 @@ export const setPlanNotify = (planId, on) =>
 export const deletePlan = (planId) => send("DELETE", `/member/plans/${planId}`);
 
 /*
+  임장 동선의 실제 길(2026-12-16). 서버가 TMAP 을 대신 불러 준다 — 키를 화면에 두지 않으려고.
+  상태(`ready`)는 로그인 없이 묻고, 길찾기는 로그인한 사람만 부른다(하루 한도를 지킨다).
+  `stops` 는 돌 순서대로 `{lon, lat}` 이고 `mode` 는 `walk` · `car` 다.
+*/
+export const fetchRouteStatus = () => get("/member/route/status");
+export const fetchRoadRoute = (mode, stops) => send("POST", "/member/route", { mode, stops });
+
+/*
   임장 사진·동영상(2026-12-01).
 
   **내려받기는 `fetch` 로 받아 blob 주소를 만든다** — `<img src>` 나 `<video src>` 는
