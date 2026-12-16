@@ -23,6 +23,7 @@ import TargetForm from "./TargetForm";
 import VisitPlans, { todayYmd } from "./VisitPlans";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
+import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
 
 /*
   **비교는 2~4개**다(왼쪽 패널과 같은 값). 하나는 비교가 아니고, 다섯 개부터는 가로로 다
@@ -678,6 +679,20 @@ function ReviewCard({ row, onOpen, edit }) {
           {row.agent_nm ? <span style={reviewAgentStyle}>{` · ${row.agent_nm}`}</span> : null}
         </p>
       ) : null}
+      {/*
+        **호가를 최근 실거래와 견준 한 줄**(2026-12-16). 숫자만 적혀 있으면 비싼지 싼지
+        알 수 없었다. 계산은 서버가 하고 여기서는 글로만 바꾼다(`askingRef`).
+      */}
+      {(() => {
+        const ref = askingRef(row);
+        if (!ref) return null;
+        return (
+          <p style={{ ...reviewRefStyle, color: ASKING_TONE_COLOR[ref.tone] }} title={ref.detail}>
+            {ref.text}
+            {ref.detail ? <span style={reviewRefDetailStyle}>{ref.detail}</span> : null}
+          </p>
+        );
+      })()}
       {row.remark && <p style={reviewRemarkStyle}>{row.remark}</p>}
       {(photos > 0 || videos > 0) && (
         <p style={reviewFileStyle}>
@@ -1565,6 +1580,21 @@ const reviewAskingStyle = {
   overflowWrap: "anywhere",
 };
 const reviewAgentStyle = { fontWeight: 400, color: colors.textFaint };
+/* 호가와 실거래를 견준 줄. 색은 `ASKING_TONE_COLOR` 가 정한다 */
+const reviewRefStyle = {
+  margin: "0.2rem 0 0",
+  fontSize: "0.74rem",
+  fontWeight: 600,
+  lineHeight: 1.45,
+  overflowWrap: "anywhere",
+};
+/* 무엇과 견줬는지(기간 · 평형) — 둘째 줄로 내려 옅게 */
+const reviewRefDetailStyle = {
+  display: "block",
+  fontSize: "0.68rem",
+  fontWeight: 400,
+  color: colors.textFaint,
+};
 const reviewRemarkStyle = {
   margin: "0.55rem 0 0",
   fontSize: "0.8rem",

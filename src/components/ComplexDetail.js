@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { colors } from "../theme";
 import {
   fetchComplexDetail,
@@ -20,6 +20,7 @@ import TrendChart from "./TrendChart";
 import FavoriteBar from "./FavoriteBar";
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 import { VisitPlanButton } from "./VisitPlans";
+import DealList, { toJeonseEquivalent } from "./DealList";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -30,26 +31,7 @@ import { VisitPlanButton } from "./VisitPlans";
  */
 const TRADE_LIMIT = 500;
 
-/**
- * 월세를 전세로 환산할 때 쓰는 **전월세전환율**(연).
- *
- * <p>월세 거래는 보증금만 보면 전세보다 훨씬 싸 보여 **나란히 둘 수 없다.** 그래서
- * `보증금 + 월세 × 12 ÷ 전환율` 로 "전세라면 얼마쯤"을 함께 적는다.
- *
- * <p><b>이 값은 가정이다.</b> 실제 전환율은 지역·시기마다 다르고(최근 수도권 아파트는 4~5%대)
- * 원천 데이터에는 없다. 그래서 화면에 <b>"연 5% 기준"이라고 밝혀 적는다</b> — 평형을 전용률
- * 0.75 로 환산하면서 전용 ㎡를 함께 적어 두는 것과 같은 규칙이다. 숨기고 쓰면 사람들이
- * 원천 숫자로 오해한다.
- */
-const RENT_TO_JEONSE_RATE = 0.05;
-
-/** 월세를 전세로 환산한 금액(만원). 전세 거래(월세 0)는 보증금 그대로다. */
-function toJeonseEquivalent(deposit, monthlyRent) {
-  const base = Number(deposit) || 0;
-  const monthly = Number(monthlyRent) || 0;
-  if (monthly <= 0) return base;
-  return base + (monthly * 12) / RENT_TO_JEONSE_RATE;
-}
+/* 전월세전환율 · 월세 환산은 거래 내역 표(`DealList.js`)와 함께 쓴다 — 한 곳에만 둔다 */
 
 /**
  * 단지 상세 — 고른 아파트의 매매·전월세를 월 단위로 보여 준다.
@@ -302,56 +284,6 @@ function ComplexDetail({
       converted: true,
     };
   }, [tradeMonthly, rentMonthly]);
-
-  /**
-   * 거래 한 건씩 **그때까지의 최고가인지**와 **직전 거래 대비 얼마인지**.
-   *
-   * <p>목록은 최근 것이 위라 <b>아래(오래된 것)부터</b> 훑으며 최고가와 직전 금액을 들고 온다.
-   * 전월세는 <b>전세끼리만</b> 견준다 — 월세와 섞으면 보증금이 작은 월세가 "폭락"으로 보인다.
-   *
-   * <p><b>"신고가" 는 받아 둔 기록(최근 500건) 안에서라는 뜻이다.</b> 더 오래된 거래는 받지
-   * 않으므로 말풍선에 그 사실을 적는다 — 그냥 "신고가" 로만 두면 원천이 보증한 값으로 읽힌다.
-   */
-  const dealMarks = useMemo(() => {
-    const amountOf = (row) => {
-      if (mode === "trade") return Number(row.deal_amount) || 0;
-      // 전월세는 전세(월세 0)만 견준다
-      return Number(row.monthly_rent) > 0 ? 0 : Number(row.deposit) || 0;
-    };
-    const marks = new Array(dealRows.length).fill(null);
-    let best = 0;
-    let prev = 0;
-    for (let i = dealRows.length - 1; i >= 0; i -= 1) {
-      const amount = amountOf(dealRows[i]);
-      if (amount <= 0) continue;
-      marks[i] = {
-        high: best > 0 && amount > best,
-        diff: prev > 0 ? ((amount - prev) / prev) * 100 : null,
-      };
-      if (amount > best) best = amount;
-      prev = amount;
-    }
-    return marks;
-  }, [dealRows, mode]);
-
-  /*
-    거래 내역의 **몸통에 생긴 스크롤 막대 두께**를 재어 머리말 오른쪽에 같은 여백을 준다
-    (2026-12-09). 머리말과 몸통이 다른 상자라 이걸 맞추지 않으면 마지막 칸이 막대 두께만큼
-    어긋난다. 운영체제·브라우저마다 두께가 달라 값을 적어 두지 않고 **실제로 잰다**(막대가
-    겹쳐 뜨는 환경이면 0 이고, 그때는 여백도 없는 것이 맞다).
-  */
-  const dealBodyRef = useRef(null);
-  const [dealScrollbar, setDealScrollbar] = useState(0);
-  /*
-    **매 렌더 뒤에 다시 잰다.** 처음에는 "거래 내역이 바뀔 때만" 재게 했는데 **늘 0 이 나왔다**
-    (상자가 아직 제 크기를 갖기 전에 재는 경우가 있다). 값이 같으면 상태를 바꾸지 않으므로
-    다시 그리는 일이 되풀이되지 않는다.
-  */
-  useLayoutEffect(() => {
-    const box = dealBodyRef.current;
-    const width = box ? Math.max(0, box.offsetWidth - box.clientWidth) : 0;
-    setDealScrollbar((prev) => (prev === width ? prev : width));
-  });
 
   /**
    * 이 단지의 전월세에 보증금이 하나도 없는지.
@@ -832,81 +764,11 @@ function ComplexDetail({
           {dealRows.length === 0 ? (
             <p style={noteStyle}>{loading ? "불러오는 중…" : "표시할 거래 내역이 없습니다."}</p>
           ) : (
-            <>
-              {/*
-                **머리말과 몸통을 따로 둔다**(2026-12-09 사용자 요청). 종전에는 한 상자 안에서
-                머리말만 위에 붙였는데(sticky), 그러면 **스크롤 막대가 머리말 옆까지** 올라와
-                머리말이 반쯤 잘려 보였다. 지금은 머리말은 스크롤되지 않는 칸에 두고 **몸통만**
-                스크롤한다 — 막대도 몸통 높이에만 생긴다.
-
-                두 표의 칸 너비를 맞추려면 **`tableLayout: fixed` + 같은 `colgroup`** 이 필요하다
-                (각자 내용에 맞춰 너비를 정하면 머리말과 몸통이 어긋난다). 몸통에 생긴
-                스크롤 막대 두께만큼 머리말 오른쪽에 **같은 여백**을 줘 마지막 칸을 맞춘다.
-              */}
-              <div style={dealBoxStyle}>
-                <div style={dealHeadBoxStyle(dealScrollbar)}>
-                  <table style={dealTableStyle}>
-                    <DealCols />
-                    <thead>
-                      <tr>
-                        <th style={dealThStyle}>계약일</th>
-                        <th style={dealThNumStyle}>층</th>
-                        <th style={dealThNumStyle}>전용(㎡)</th>
-                        <th style={dealThNumStyle}>{mode === "trade" ? "거래가" : "보증금 / 월세"}</th>
-                      </tr>
-                    </thead>
-                  </table>
-                </div>
-                <div ref={dealBodyRef} style={dealBodyBoxStyle}>
-                  <table style={dealTableStyle}>
-                    <DealCols />
-                    <tbody>
-                    {dealRows.map((row, idx) => (
-                      <tr key={`${row.deal_year}-${row.deal_month}-${row.deal_day}-${idx}`}>
-                        <td style={tdStyle}>
-                          {String(row.deal_year).slice(2)}.{String(row.deal_month).padStart(2, "0")}.
-                          {String(row.deal_day).padStart(2, "0")}
-                        </td>
-                        <td style={tdNumStyle}>{row.floor}</td>
-                        <td style={tdNumStyle}>{Number(row.exclu_use_ar).toFixed(1)}</td>
-                        {mode === "trade" ? (
-                          <td style={{ ...tdNumStyle, fontWeight: 600 }}>
-                            {formatManwon(row.deal_amount)}
-                            <DealMark mark={dealMarks[idx]} />
-                          </td>
-                        ) : (
-                          <td style={tdNumStyle}>
-                            <strong style={{ color: Number(row.monthly_rent) > 0 ? colors.text : colors.teal }}>
-                              {row.deposit ? formatManwon(row.deposit) : "보증금 없음"}
-                              {Number(row.monthly_rent) > 0
-                                ? ` / ${Number(row.monthly_rent).toLocaleString()}만`
-                                : ""}
-                            </strong>
-                            {/* 월세는 보증금만 보면 전세보다 싸 보인다 — 전세로 환산한 값을 함께 적는다 */}
-                            {Number(row.monthly_rent) > 0 && (
-                              <span style={cellSubStyle} title="보증금 + 월세 × 12 ÷ 연 5%(가정)">
-                                전세로 치면 {formatManwonShort(toJeonseEquivalent(row.deposit, row.monthly_rent))}
-                              </span>
-                            )}
-                            <span style={cellSubStyle}>
-                              {Number(row.monthly_rent) > 0 ? "월세" : "전세"}
-                              {row.contract_type ? ` · ${row.contract_type}` : ""}
-                            </span>
-                            <DealMark mark={dealMarks[idx]} />
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              {dealRows.length >= TRADE_LIMIT && (
-                <p style={moreNoteStyle}>
-                  가장 최근 {formatCount(TRADE_LIMIT)}건까지 보여 줍니다 — 더 오래된 거래도 있습니다.
-                </p>
-              )}
-            </>
+            /*
+              표는 **임장 기록 창의 "이전 가격 보기" 와 같은 부품**이다(2026-12-16, `DealList.js`).
+              머리말 · 몸통 분리, 신고가 · 직전 대비 표시가 모두 그 안에 있다.
+            */
+            <DealList rows={dealRows} mode={mode} limit={TRADE_LIMIT} />
           )}
 
           <p style={footNoteStyle}>
@@ -1279,8 +1141,6 @@ const countBadgeStyle = {
   flexShrink: 0,
 };
 
-const moreNoteStyle = { margin: "0.4rem 0 0", fontSize: "0.76rem", color: colors.textFaint, lineHeight: 1.5 };
-
 const warnStyle = {
   margin: "0 0 0.4rem",
   padding: "0.4rem 0.5rem",
@@ -1338,59 +1198,6 @@ const tdNumStyle = { ...tdStyle, textAlign: "right", fontWeight: 500 };
 
 const cellSubStyle = { display: "block", fontSize: "0.74rem", color: colors.textFaint, lineHeight: 1.35 };
 
-/**
- * 거래 한 건에 붙는 표시 — <b>신고가</b>와 <b>직전 대비</b>.
- *
- * <p>거래 목록이 숫자 나열이라 "이게 비싼 건지 싼 건지" 가 보이지 않았다. 두 가지만 붙여도
- * 흐름이 읽힌다. 색은 시장에서 쓰는 대로 <b>오름 빨강 · 내림 파랑</b>이다.
- *
- * <p>첫 거래(견줄 것이 없는 가장 오래된 한 건)에는 아무것도 붙이지 않는다 — 0% 로 적으면
- * "변동 없음" 으로 읽힌다.
- */
-function DealMark({ mark }) {
-  if (!mark || (!mark.high && mark.diff === null)) return null;
-  const rise = mark.diff !== null && mark.diff > 0;
-  return (
-    <span style={markRowStyle}>
-      {mark.high && (
-        <span style={highBadgeStyle} title="받아 둔 기록(최근 500건) 안에서 가장 높은 금액입니다">
-          신고가
-        </span>
-      )}
-      {mark.diff !== null && Math.abs(mark.diff) >= 0.05 && (
-        <span
-          style={{ ...diffBadgeStyle, color: rise ? colors.danger : colors.accent }}
-          title="같은 평형의 직전 거래와 견준 값입니다"
-        >
-          {rise ? "▲" : "▼"} {Math.abs(mark.diff).toFixed(1)}%
-        </span>
-      )}
-    </span>
-  );
-}
-
-const markRowStyle = {
-  display: "flex",
-  justifyContent: "flex-end",
-  alignItems: "center",
-  gap: "0.3rem",
-  marginTop: "0.15rem",
-};
-
-const highBadgeStyle = {
-  fontSize: "0.68rem",
-  fontWeight: 700,
-  color: colors.warn,
-  background: colors.warnSoft,
-  border: `1px solid ${colors.warnLine}`,
-  borderRadius: "999px",
-  padding: "0.02rem 0.32rem",
-  lineHeight: 1.5,
-  whiteSpace: "nowrap",
-};
-
-const diffBadgeStyle = { fontSize: "0.72rem", fontWeight: 600, whiteSpace: "nowrap" };
-
 /*
   전세가율 상자(2026-12-09). 매매·전월세를 엮어 "갭" 을 보여 주는 자리다.
   헤드라인(큰 금액) 바로 아래에 두어 **같은 평형의 두 금액이 위아래로 붙어 보이게** 한다.
@@ -1441,92 +1248,6 @@ const gapNoteStyle = {
   color: colors.textFaint,
   lineHeight: 1.45,
 };
-
-/*
-  거래 내역 상자(2026-11-11 만듦, 2026-12-09 머리말·몸통 분리).
-
-  **높이를 제한하고 안에서만 스크롤한다** — 기록이 수백 건인 단지에서 표를 그대로 늘리면
-  패널이 끝없이 길어져 아래 안내문까지 한참 내려가야 한다.
-
-  이 묶음(`dealBoxStyle` 아래)은 **`tableStyle`·`thStyle` 뒤에 두어야 한다** — 위에 두면
-  아직 만들어지지 않은 값을 펼치려 해서 화면이 흰 채로 뜬다(module 평가 순서).
-*/
-
-/**
- * 거래 내역 상자 — <b>머리말 칸 + 몸통 칸</b>으로 나뉜다(2026-12-09 사용자 요청).
- *
- * <p>종전에는 한 상자 안에서 머리말만 위에 붙였는데(sticky), 그러면 <b>스크롤 막대가 머리말
- * 옆까지</b> 올라와 머리말이 반쯤 잘려 보였다. 지금은 머리말을 스크롤되지 않는 칸에 두고
- * <b>몸통만</b> 스크롤하므로 막대도 몸통 높이에만 생긴다.
- */
-const dealBoxStyle = {
-  border: `1px solid ${colors.line}`,
-  borderRadius: "10px",
-  background: colors.raised,
-  overflow: "hidden",
-};
-
-/**
- * 머리말 칸. <b>몸통의 스크롤 막대 두께만큼 오른쪽에 여백</b>을 줘야 마지막 칸이 맞는다
- * (막대가 없는 환경에서는 0 이라 그대로다).
- */
-const dealHeadBoxStyle = (gutter) => ({
-  paddingRight: gutter ? gutter + "px" : 0,
-  background: colors.raisedSolid,
-  borderBottom: `1px solid ${colors.line}`,
-});
-
-/**
- * 몸통 칸 — 여기에만 스크롤이 생긴다.
- *
- * <p>`overscrollBehavior: contain` 은 상자 끝에서 패널 전체가 따라 움직이지 않게 막는다
- * (스크롤이 두 겹이라 필요하다). 높이는 머리말(약 2rem)을 뺀 값이라 상자 전체 높이는
- * 종전(19rem)과 비슷하다.
- */
-const dealBodyBoxStyle = {
-  maxHeight: "17rem",
-  overflowY: "auto",
-  overflowX: "hidden",
-  overscrollBehavior: "contain",
-  WebkitOverflowScrolling: "touch",
-};
-
-/**
- * 머리말·몸통 두 표의 칸 너비를 맞추는 값.
- *
- * <p><b>`tableLayout: fixed` 와 같은 `colgroup` 이 함께 있어야 한다</b> — 표마다 제 내용에
- * 맞춰 너비를 정하면 머리말과 몸통이 어긋난다.
- */
-const dealTableStyle = { ...tableStyle, tableLayout: "fixed" };
-
-const DEAL_COL_WIDTHS = ["25%", "13%", "20%", "42%"];
-
-/** 두 표에 같은 칸 너비를 넣는다(한 곳만 고치면 어긋나므로 함께 쓴다). */
-function DealCols() {
-  return (
-    <colgroup>
-      {DEAL_COL_WIDTHS.map((width) => (
-        <col key={width} style={{ width }} />
-      ))}
-    </colgroup>
-  );
-}
-
-/*
-  **머리말 바탕은 불투명한 색을 쓴다**(2026-12-09). 머리말과 몸통을 나누기 전에는 상자와 같은
-  `raised`(반투명)를 썼는데, 그 아래로 **행이 지나가며 비쳐** 글자가 두 겹으로 읽혔다.
-  지금은 칸이 나뉘어 비칠 일이 없지만, 색은 그때 맞춘 값을 그대로 둔다(머리말이 몸통보다
-  한 단 또렷해 구분된다).
-
-  밑줄은 머리말 칸(`dealHeadBoxStyle`)이 그리므로 여기서는 테두리를 지운다.
-*/
-const dealThStyle = {
-  ...thStyle,
-  background: colors.raisedSolid,
-  border: "none",
-};
-
-const dealThNumStyle = { ...dealThStyle, textAlign: "right" };
 
 const footNoteStyle = {
   margin: "1rem 0 0",

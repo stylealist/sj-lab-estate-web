@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { colors, ghostButton, hint, primaryButton } from "../theme";
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
+import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
 import { openVisitReportBundle } from "./visitReport";
 
 /**
@@ -260,6 +261,27 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                   }}
                 />
               )}
+              {/*
+                **호가가 그 단지 실거래보다 얼마나 높은지**(2026-12-16). 단지마다 평형이 달라
+                호가끼리는 견주기 어려워도, "제 단지 실거래보다 몇 %" 는 단지를 가로질러
+                나란히 볼 수 있다. 계산은 서버가 한다.
+              */}
+              {rows.some((r) => askingRef(r.review)) && (
+                <Row
+                  label="호가 vs 실거래"
+                  rows={rows}
+                  render={(r) => {
+                    const ref = askingRef(r.review);
+                    if (!ref) return "-";
+                    return (
+                      <span style={{ ...askingRefStyle, color: ASKING_TONE_COLOR[ref.tone] }} title={ref.detail}>
+                        {ref.text}
+                        {ref.detail ? <span style={askingRefDetailStyle}>{ref.detail}</span> : null}
+                      </span>
+                    );
+                  }}
+                />
+              )}
               <Row
                 label="전용 면적"
                 rows={rows}
@@ -407,6 +429,13 @@ export default ComplexCompare;
 
 const askingPyeongStyle = { fontSize: "0.78rem", color: colors.textFaint, fontWeight: 600 };
 const askingWarnStyle = { fontSize: "0.72rem", color: colors.warn };
+const askingRefStyle = { fontSize: "0.76rem", fontWeight: 600, lineHeight: 1.45 };
+const askingRefDetailStyle = {
+  display: "block",
+  fontSize: "0.68rem",
+  fontWeight: 400,
+  color: colors.textFaint,
+};
 
 const backdropStyle = {
   position: "fixed",

@@ -15,6 +15,8 @@ import {
 import { colors, input, primaryButton } from "../theme";
 import DateCalendar, { describeYmd } from "./DateCalendar";
 import { openVisitReport } from "./visitReport";
+import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
+import PriceHistory from "./PriceHistory";
 
 /*
   임장 체크리스트(2026-12-01).
@@ -181,6 +183,8 @@ function VisitReview({
   const [reporting, setReporting] = useState(false);
   // 크게 보고 있는 첨부(2026-12-01 사용자 지적: "사진이 너무 작아서 보이질 않아")
   const [viewing, setViewing] = useState(null);
+  // 이전 가격 보기 창(2026-12-16). 떠 있는 동안 Esc 는 그 창이 먼저 받는다
+  const [priceOpen, setPriceOpen] = useState(false);
   const rootRef = useRef(null);
   // 입력칸을 그릴 항목 — 주차는 컬럼이 있을 때만(2026-12-02)
   const items = extraReady ? REVIEW_ITEMS : REVIEW_ITEMS.filter((x) => !x.extra);
@@ -246,11 +250,11 @@ function VisitReview({
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (event) => {
-      if (event.key === "Escape" && !viewing) setOpen(false);
+      if (event.key === "Escape" && !viewing && !priceOpen) setOpen(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, viewing]);
+  }, [open, viewing, priceOpen]);
 
   if (!enabled) return null;
 
@@ -270,7 +274,8 @@ function VisitReview({
         openVisitReport({
           aptSeq,
           complex: complex || {},
-          review: draft,
+          // 고치지 않은 호가면 서버가 낸 실거래 비교도 함께 싣는다(고쳤으면 옛 비교는 뺀다)
+          review: sameAsking(row, draft) ? { ...pickAskingRef(row), ...draft } : draft,
           files,
           note,
         })
@@ -436,114 +441,185 @@ function VisitReview({
                     ✕
                   </button>
                 </span>
-                <span style={popHintStyle}>안 본 항목은 비워 두세요 · 소음은 조용할수록 높게</span>
+                {/* 어느 단지의 기록인지 — 내 임장 노트에서 열면 단지 이름이 창 밖에 가려진다 */}
+                {complex && complex.aptNm && (
+                  <span style={popHintStyle}>
+                    {complex.aptNm}
+                    {complex.umdNm ? ` · ${complex.umdNm}` : ""}
+                  </span>
+                )}
               </div>
 
-          {items.map((item) => (
-            <div key={item.key} style={rowStyle}>
-              <span style={rowLabelStyle}>{item.label}</span>
-              <span style={starRowStyle}>
-                {[1, 2, 3, 4, 5].map((score) => (
-                  <button
-                    key={score}
-                    type="button"
-                    style={draft[item.key] >= score ? starOnStyle : starOffStyle}
-                    onClick={() => setScore(item.key, score)}
-                    aria-label={`${item.label} ${score}점`}
-                    title={draft[item.key] === score ? "다시 누르면 지웁니다" : `${score}점`}
-                  >
-                    ★
-                  </button>
-                ))}
-              </span>
-            </div>
-          ))}
+          {/*
+            **칸마다 이름표를 붙이고 묶음으로 나눈다**(2026-12-16 사용자 지적: "placeholder 로
+            설명이 나와 있지만 입력하면 보이지 않아서 무슨 값이었는지 모르겠어"). 안내를 칸 안
+            글자로만 두면 적는 순간 사라진다. 이름표는 칸 **위에** 늘 남기고, 칸 안에는 예시만 둔다.
+          */}
+          <Section title="점수" hint="안 본 항목은 비워 두세요 · 소음은 조용할수록 높게" first>
+            {items.map((item) => (
+              <div key={item.key} style={rowStyle}>
+                <span style={rowLabelStyle}>{item.label}</span>
+                <span style={starRowStyle}>
+                  {[1, 2, 3, 4, 5].map((score) => (
+                    <button
+                      key={score}
+                      type="button"
+                      style={draft[item.key] >= score ? starOnStyle : starOffStyle}
+                      onClick={() => setScore(item.key, score)}
+                      aria-label={`${item.label} ${score}점`}
+                      title={draft[item.key] === score ? "다시 누르면 지웁니다" : `${score}점`}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </Section>
 
-          <VisitDateField
-            value={draft.visit_date}
-            onChange={(visitDate) => setDraft((prev) => ({ ...prev, visit_date: visitDate }))}
-          />
-
-          <textarea
-            style={remarkStyle}
-            value={draft.remark}
-            maxLength={300}
-            rows={2}
-            placeholder="한 줄평 (예: 주차 빡빡함, 초등학교 길 건너)"
-            onChange={(event) => setDraft((prev) => ({ ...prev, remark: event.target.value }))}
-          />
+          <Section title="방문">
+            <VisitDateField
+              value={draft.visit_date}
+              onChange={(visitDate) => setDraft((prev) => ({ ...prev, visit_date: visitDate }))}
+            />
+            <Field label="한 줄평" count={`${draft.remark.length}/300`}>
+              <textarea
+                style={remarkStyle}
+                value={draft.remark}
+                maxLength={300}
+                rows={2}
+                placeholder="예: 주차 빡빡함, 초등학교 길 건너"
+                onChange={(event) => setDraft((prev) => ({ ...prev, remark: event.target.value }))}
+              />
+            </Field>
+          </Section>
 
           {/*
             호가와 중개사(2026-12-16). 실거래가는 이미 지나간 값이고, 지금 살 수 있는 값은
             현장에서 듣는 호가다. **칸이 없으면 이 영역만 사라진다.**
           */}
           {askingReady && (
-            <div style={askingBoxStyle}>
-              <div style={askingHeadStyle}>
-                <span>호가 · 중개사</span>
-                <span style={askingHintStyle}>오늘 들은 값을 적어 둡니다</span>
-              </div>
+            <Section title="호가 · 중개사" hint="오늘 들은 값을 적어 둡니다">
               <div style={askingRowStyle}>
-                <input
-                  style={askingPriceStyle}
-                  value={draft.asking_price}
-                  inputMode="numeric"
-                  maxLength={9}
-                  placeholder="호가 (만원)"
-                  aria-label="호가 (만원)"
-                  onChange={(event) =>
-                    setDraft((prev) => ({ ...prev, asking_price: onlyDigits(event.target.value) }))
-                  }
-                />
-                <input
-                  style={askingPyeongStyle}
-                  value={draft.asking_pyeong}
-                  inputMode="numeric"
-                  maxLength={3}
-                  placeholder="평형"
-                  aria-label="호가 평형"
-                  onChange={(event) =>
-                    setDraft((prev) => ({ ...prev, asking_pyeong: onlyDigits(event.target.value) }))
-                  }
-                />
+                <Field label="호가" style={askingPriceFieldStyle}>
+                  <span style={unitWrapStyle}>
+                    <input
+                      style={askingPriceStyle}
+                      value={draft.asking_price}
+                      inputMode="numeric"
+                      maxLength={9}
+                      placeholder="예: 152000"
+                      aria-label="호가 (만원)"
+                      onChange={(event) =>
+                        setDraft((prev) => ({ ...prev, asking_price: onlyDigits(event.target.value) }))
+                      }
+                    />
+                    <span style={unitStyle} aria-hidden="true">
+                      만원
+                    </span>
+                  </span>
+                </Field>
+                <Field label="평형" style={askingPyeongFieldStyle}>
+                  <span style={unitWrapStyle}>
+                    <input
+                      style={askingPyeongStyle}
+                      value={draft.asking_pyeong}
+                      inputMode="numeric"
+                      maxLength={3}
+                      placeholder="34"
+                      aria-label="호가 평형"
+                      onChange={(event) =>
+                        setDraft((prev) => ({ ...prev, asking_pyeong: onlyDigits(event.target.value) }))
+                      }
+                    />
+                    <span style={unitStyle} aria-hidden="true">
+                      평
+                    </span>
+                  </span>
+                </Field>
                 {/*
-                  **적은 값을 사람이 읽는 꼴로 되비춘다.** 만원 단위로 받기 때문에 자릿수를
-                  하나 더 치거나 덜 치기 쉽다(1억 5천을 15000 이 아니라 150000 으로).
+                  **이전 가격 보기**(2026-12-16 사용자 요청). 호가를 적다가 그 단지가 예전에
+                  얼마에 팔렸는지 보려면 창을 닫고 왼쪽 패널로 가야 했다 — 적던 것을 두고 떠나는
+                  일이라 이 창 위에 같은 거래 내역을 띄운다(`PriceHistory`).
                 */}
-                <span style={askingPreviewStyle}>
-                  {draft.asking_price
-                    ? formatManwon(Number(draft.asking_price)) +
-                      (draft.asking_pyeong ? ` · ${draft.asking_pyeong}평` : "")
-                    : ""}
-                </span>
+                <button
+                  type="button"
+                  style={historyButtonStyle}
+                  onClick={() => setPriceOpen(true)}
+                  title="이 단지의 매매 · 전월세 거래 내역을 봅니다"
+                >
+                  <span aria-hidden="true">📈</span>
+                  이전 가격 보기
+                </button>
               </div>
+              {/*
+                **적은 값을 사람이 읽는 꼴로 되비춘다.** 만원 단위로 받기 때문에 자릿수를
+                하나 더 치거나 덜 치기 쉽다(1억 5천을 15000 이 아니라 150000 으로).
+              */}
+              {draft.asking_price ? (
+                <p style={askingPreviewStyle}>
+                  {formatManwon(Number(draft.asking_price)) +
+                    (draft.asking_pyeong ? ` · ${draft.asking_pyeong}평` : "")}
+                </p>
+              ) : null}
+              {/*
+                **최근 실거래와 견준 줄**(2026-12-16). 서버가 **저장된 값으로** 계산하므로,
+                칸을 고친 뒤에는 옛 계산을 보여 주지 않고 "저장하면 견줍니다" 로 바꾼다
+                — 고친 값 옆에 옛 비교가 붙으면 틀린 숫자가 된다.
+              */}
+              {(() => {
+                const ref = sameAsking(row, draft) ? askingRef(row) : null;
+                if (ref) {
+                  return (
+                    <p style={{ ...askingRefStyle, color: ASKING_TONE_COLOR[ref.tone] }}>
+                      {ref.text}
+                      {ref.detail ? <span style={askingRefDetailStyle}>{ref.detail}</span> : null}
+                    </p>
+                  );
+                }
+                if (!draft.asking_price) return null;
+                return (
+                  <p style={{ ...askingRefStyle, color: colors.textFaint, fontWeight: 400 }}>
+                    {draft.asking_pyeong
+                      ? "저장하면 같은 평형의 최근 실거래와 견줍니다"
+                      : "평형을 적으면 최근 실거래와 견줍니다"}
+                  </p>
+                );
+              })()}
               <div style={askingRowStyle}>
-                <input
-                  style={agentNmStyle}
-                  value={draft.agent_nm}
-                  maxLength={60}
-                  placeholder="중개사무소"
-                  aria-label="중개사무소 이름"
-                  onChange={(event) => setDraft((prev) => ({ ...prev, agent_nm: event.target.value }))}
-                />
-                <input
-                  style={agentTelStyle}
-                  value={draft.agent_tel}
-                  maxLength={30}
-                  placeholder="연락처"
-                  aria-label="중개사 연락처"
-                  onChange={(event) => setDraft((prev) => ({ ...prev, agent_tel: event.target.value }))}
-                />
+                <Field label="중개사무소" style={agentFieldStyle}>
+                  <input
+                    style={askingFieldStyleFull}
+                    value={draft.agent_nm}
+                    maxLength={60}
+                    placeholder="예: 도곡역공인"
+                    aria-label="중개사무소 이름"
+                    onChange={(event) => setDraft((prev) => ({ ...prev, agent_nm: event.target.value }))}
+                  />
+                </Field>
+                <Field label="연락처" style={agentFieldStyle}>
+                  <input
+                    style={askingFieldStyleFull}
+                    value={draft.agent_tel}
+                    maxLength={30}
+                    inputMode="tel"
+                    placeholder="예: 02-555-1234"
+                    aria-label="중개사 연락처"
+                    onChange={(event) => setDraft((prev) => ({ ...prev, agent_tel: event.target.value }))}
+                  />
+                </Field>
               </div>
-              <textarea
-                style={agentMemoStyle}
-                value={draft.agent_memo}
-                maxLength={300}
-                rows={2}
-                placeholder="들은 말 (예: 급매라 다음 주까지, 샷시 교체함)"
-                onChange={(event) => setDraft((prev) => ({ ...prev, agent_memo: event.target.value }))}
-              />
-            </div>
+              <Field label="들은 말" count={`${draft.agent_memo.length}/300`}>
+                <textarea
+                  style={agentMemoStyle}
+                  value={draft.agent_memo}
+                  maxLength={300}
+                  rows={2}
+                  placeholder="예: 급매라 다음 주까지, 샷시 교체함"
+                  onChange={(event) => setDraft((prev) => ({ ...prev, agent_memo: event.target.value }))}
+                />
+              </Field>
+            </Section>
           )}
 
           {/*
@@ -552,13 +628,7 @@ function VisitReview({
             파일은 "골랐다 = 올리겠다" 라서, 저장을 눌러야 올라가면 고른 뒤 닫았을 때 사라진다.
           */}
           {fileReady && (
-            <div style={fileBoxStyle}>
-              <div style={fileHeadStyle}>
-                <span>사진·동영상</span>
-                <span style={fileHintStyle}>
-                  사진 {PHOTO_MAX_MB}MB · 동영상 {VIDEO_MAX_MB}MB까지
-                </span>
-              </div>
+            <Section title="사진 · 동영상" hint={`사진 ${PHOTO_MAX_MB}MB · 동영상 ${VIDEO_MAX_MB}MB까지`}>
 
               {files.length > 0 && (
                 <div style={thumbRowStyle}>
@@ -607,7 +677,7 @@ function VisitReview({
                 onChange={pickFile("VIDEO")}
               />
               {busyFile && <p style={busyStyle}>올리는 중…</p>}
-            </div>
+            </Section>
           )}
 
           {error && <p style={errorStyle}>{error}</p>}
@@ -674,7 +744,50 @@ function VisitReview({
           onClose={() => setViewing(null)}
         />
       )}
+
+      {open && priceOpen && (
+        <PriceHistory
+          propertyType={propertyType}
+          aptSeq={aptSeq}
+          complex={complex}
+          askingPyeong={draft.asking_pyeong}
+          onClose={() => setPriceOpen(false)}
+        />
+      )}
     </div>
+  );
+}
+
+/*
+  창 안의 묶음(2026-12-16). 제목 + 짧은 안내 한 줄 + 내용이다. 묶음 사이에는 가는 선을 그어
+  "어디까지가 점수이고 어디부터가 호가인지" 가 한눈에 갈리게 한다(첫 묶음은 선 없음).
+*/
+function Section({ title, hint, first, children }) {
+  return (
+    <section style={first ? sectionFirstStyle : sectionStyle}>
+      <div style={sectionHeadStyle}>
+        <span style={sectionTitleStyle}>{title}</span>
+        {hint ? <span style={sectionHintStyle}>{hint}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/*
+  이름표가 붙은 칸 하나. **이름표는 칸 위에 늘 남는다** — 칸 안 안내 글자(placeholder)는
+  적는 순간 사라져 무슨 값이었는지 알 수 없다(2026-12-16 사용자 지적). `<label>` 로 감싸
+  이름표를 눌러도 그 칸에 커서가 간다. 글자 수(`count`)는 이름표 오른쪽에 둔다.
+*/
+function Field({ label, count, style, children }) {
+  return (
+    <label style={style ? { ...fieldStyle, ...style } : fieldStyle}>
+      <span style={fieldLabelRowStyle}>
+        <span style={fieldLabelStyle}>{label}</span>
+        {count ? <span style={fieldCountStyle}>{count}</span> : null}
+      </span>
+      {children}
+    </label>
   );
 }
 
@@ -849,6 +962,25 @@ function FileViewer({ aptSeq, file, canCaption, onCaption, onClose }) {
   );
 }
 
+/**
+ * 저장된 호가 · 평형과 창의 값이 같은가. 서버의 실거래 비교는 **저장된 값으로** 계산되므로
+ * 같을 때만 그 비교를 쓴다 — 고친 값 옆에 옛 비교가 붙으면 틀린 숫자가 된다.
+ */
+function sameAsking(row, draft) {
+  if (!row || row.asking_price == null) return false;
+  const savedPyeong = row.asking_pyeong != null ? String(row.asking_pyeong) : "";
+  return String(row.asking_price) === draft.asking_price && savedPyeong === draft.asking_pyeong;
+}
+
+/** 저장된 기록에서 실거래 비교 칸만 꺼낸다(보고서에 함께 싣는다). */
+function pickAskingRef(row) {
+  const out = {};
+  Object.keys(row || {}).forEach((key) => {
+    if (key.startsWith("asking_ref_") || key === "asking_gap_pct") out[key] = row[key];
+  });
+  return out;
+}
+
 // ── 스타일 ─────────────────────────────────────────────────────────────────
 
 const rootStyle = { position: "relative", display: "inline-flex", flexShrink: 0 };
@@ -974,9 +1106,10 @@ const starBase = {
 const starOnStyle = { ...starBase, color: colors.warn };
 const starOffStyle = { ...starBase, color: colors.textFaint, opacity: 0.45 };
 
-const dateRowStyle = { ...rowStyle, alignItems: "flex-start" };
+/* 다녀온 날도 다른 칸처럼 이름표를 위에 둔다(2026-12-16) */
+const dateRowStyle = { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "0.25rem" };
 
-const dateLabelStyle = { ...rowLabelStyle, paddingTop: "0.4rem" };
+const dateLabelStyle = { fontSize: "0.76rem", fontWeight: 600, color: colors.textSoft };
 
 const dateWrapStyle = { width: "100%", minWidth: 0 };
 
@@ -1010,7 +1143,6 @@ const dateClearStyle = {
 const remarkStyle = {
   ...input,
   width: "100%",
-  marginTop: "0.4rem",
   padding: "0.5rem 0.6rem",
   fontSize: "0.85rem",
   resize: "vertical",
@@ -1020,40 +1152,97 @@ const remarkStyle = {
 /** 숫자만 남긴다 — 만원 단위 칸에 글자나 쉼표가 들어가면 서버가 거절한다. */
 const onlyDigits = (text) => String(text || "").replace(/[^0-9]/g, "");
 
-const askingBoxStyle = {
-  marginTop: "0.5rem",
-  paddingTop: "0.5rem",
+/*
+  묶음(2026-12-16). 묶음끼리는 가는 선과 여백으로 가른다 — 상자를 겹겹이 두르면 창이 답답해진다.
+*/
+const sectionStyle = {
+  marginTop: "0.85rem",
+  paddingTop: "0.75rem",
   borderTop: `1px solid ${colors.line}`,
   display: "grid",
-  gap: "0.35rem",
+  gap: "0.5rem",
+  minWidth: 0,
 };
-const askingHeadStyle = {
+const sectionFirstStyle = { ...sectionStyle, marginTop: "0.2rem", paddingTop: 0, borderTop: "none" };
+const sectionHeadStyle = {
   display: "flex",
   alignItems: "baseline",
   justifyContent: "space-between",
-  gap: "0.4rem",
-  fontSize: "0.85rem",
-  fontWeight: 600,
-  color: colors.textSoft,
+  gap: "0.5rem",
+  flexWrap: "wrap",
 };
-const askingHintStyle = { fontSize: "0.74rem", fontWeight: 400, color: colors.textFaint };
+const sectionTitleStyle = { fontSize: "0.86rem", fontWeight: 700, color: colors.text };
+const sectionHintStyle = { fontSize: "0.72rem", color: colors.textFaint };
+
+/* 이름표 붙은 칸. 이름표는 칸 위에 늘 남는다 */
+const fieldStyle = { display: "flex", flexDirection: "column", gap: "0.25rem", minWidth: 0 };
+const fieldLabelRowStyle = { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "0.4rem" };
+const fieldLabelStyle = { fontSize: "0.76rem", fontWeight: 600, color: colors.textSoft };
+const fieldCountStyle = { fontSize: "0.68rem", color: colors.textFaint, fontVariantNumeric: "tabular-nums" };
+
 const askingRowStyle = {
   display: "flex",
-  alignItems: "center",
-  gap: "0.35rem",
+  alignItems: "flex-end",
+  gap: "0.5rem",
   flexWrap: "wrap",
 };
 const askingFieldStyle = { ...input, padding: "0.42rem 0.55rem", fontSize: "0.85rem", boxSizing: "border-box" };
-const askingPriceStyle = { ...askingFieldStyle, width: "9rem" };
-const askingPyeongStyle = { ...askingFieldStyle, width: "4.5rem" };
+const askingFieldStyleFull = { ...askingFieldStyle, width: "100%" };
+/* 단위(만원 · 평)는 칸 안 오른쪽에 붙여 둔다 — 적은 뒤에도 무슨 단위인지 보인다 */
+const unitWrapStyle = { position: "relative", display: "block" };
+const unitStyle = {
+  position: "absolute",
+  right: "0.6rem",
+  top: "50%",
+  transform: "translateY(-50%)",
+  fontSize: "0.78rem",
+  color: colors.textFaint,
+  pointerEvents: "none",
+};
+const askingPriceStyle = { ...askingFieldStyle, width: "100%", paddingRight: "2.6rem", textAlign: "right" };
+const askingPyeongStyle = { ...askingFieldStyle, width: "100%", paddingRight: "1.6rem", textAlign: "right" };
+const askingPriceFieldStyle = { flex: "1 1 9rem", maxWidth: "12rem" };
+const askingPyeongFieldStyle = { flex: "0 0 5rem" };
+const agentFieldStyle = { flex: "1 1 10rem" };
+/* 호가 칸과 높이를 맞춘 버튼. 칸 줄의 아래 끝에 붙는다(askingRowStyle 의 flex-end) */
+const historyButtonStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.3rem",
+  height: "2.15rem",
+  padding: "0 0.75rem",
+  boxSizing: "border-box",
+  borderRadius: "8px",
+  border: `1px solid ${colors.accentSolid}`,
+  background: colors.accentSoft,
+  color: colors.accent,
+  fontSize: "0.8rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  whiteSpace: "nowrap",
+  cursor: "pointer",
+};
 const askingPreviewStyle = {
+  margin: 0,
   fontSize: "0.82rem",
   fontWeight: 700,
   color: colors.accent,
   minWidth: 0,
 };
-const agentNmStyle = { ...askingFieldStyle, flex: "1 1 9rem", minWidth: 0 };
-const agentTelStyle = { ...askingFieldStyle, flex: "1 1 8rem", minWidth: 0 };
+/* 호가와 실거래를 견준 줄. 색은 `ASKING_TONE_COLOR` 가 정한다 */
+const askingRefStyle = {
+  margin: 0,
+  fontSize: "0.76rem",
+  fontWeight: 600,
+  lineHeight: 1.45,
+  overflowWrap: "anywhere",
+};
+const askingRefDetailStyle = {
+  display: "block",
+  fontSize: "0.68rem",
+  fontWeight: 400,
+  color: colors.textFaint,
+};
 const agentMemoStyle = {
   ...input,
   width: "100%",
@@ -1063,22 +1252,6 @@ const agentMemoStyle = {
   boxSizing: "border-box",
 };
 
-const fileBoxStyle = {
-  marginTop: "0.5rem",
-  paddingTop: "0.5rem",
-  borderTop: `1px solid ${colors.line}`,
-};
-const fileHeadStyle = {
-  display: "flex",
-  alignItems: "baseline",
-  justifyContent: "space-between",
-  gap: "0.4rem",
-  fontSize: "0.85rem",
-  fontWeight: 600,
-  color: colors.textSoft,
-  marginBottom: "0.45rem",
-};
-const fileHintStyle = { fontSize: "0.74rem", fontWeight: 400, color: colors.textFaint };
 
 /*
   **모달이 되면서 사진을 크게 쓴다**(2026-12-01). 78×58 → 132×99 → 176×132 로 키웠는데도

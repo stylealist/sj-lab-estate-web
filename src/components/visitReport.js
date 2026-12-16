@@ -1,5 +1,6 @@
 import { fetchReview, fetchReviewFileBlob, formatManwon } from "../api";
 import { REVIEW_ITEMS } from "./VisitReview";
+import { askingRef } from "../askingRef";
 
 /*
   **임장 보고서 한 장**(2026-12-04 사용자 요청).
@@ -101,6 +102,13 @@ const STYLES = `
   .stars b { color: #f0a500; font-weight: 400; }
   .stars i { color: #ccd8ec; font-style: normal; }
   .avg { font-weight: 700; color: #1d4ed8; }
+  /* 호가와 실거래를 견준 줄. 흰 종이라 화면 색(밝은 주황 · 청록)보다 한 단 진하게 */
+  .ref { font-weight: 600; }
+  .ref-high { color: #c2410c; }
+  .ref-low { color: #0f766e; }
+  .ref-same { color: #35507d; }
+  .ref-none { color: #64748b; font-weight: 400; }
+  .ref small { display: block; color: #64748b; font-weight: 400; font-size: 11px; }
   .quote { margin: 0; padding: 11px 13px; background: #f2f6fd; color: #243b61;
            border-left: 3px solid #2563eb; border-radius: 0 8px 8px 0;
            white-space: pre-wrap;
@@ -309,6 +317,18 @@ function askingBlock(review) {
     rows.push(
       `<tr><th>호가</th><td class="avg">${esc(formatManwon(price))}${
         pyeong ? ` · ${pyeong}평` : ""
+      }</td></tr>`
+    );
+  }
+  /*
+    호가를 최근 실거래와 견준 줄(2026-12-16). 종이로 받는 사람도 "비싼가" 를 바로 본다.
+    계산은 서버가 하고 화면과 같은 글을 쓴다(`askingRef`).
+  */
+  const ref = price > 0 ? askingRef(review) : null;
+  if (ref) {
+    rows.push(
+      `<tr><th>실거래와 비교</th><td class="ref ref-${ref.tone}">${esc(ref.text)}${
+        ref.detail ? `<small>${esc(ref.detail)}</small>` : ""
       }</td></tr>`
     );
   }
