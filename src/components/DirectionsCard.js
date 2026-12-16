@@ -1,0 +1,381 @@
+import React from "react";
+import { colors } from "../theme";
+import { formatDistance, formatDuration } from "../visitRoute";
+import RouteEndIcon from "./RouteEndIcon";
+
+const MODES = [
+  { id: "walk", icon: "🚶", label: "걷기" },
+  { id: "car", icon: "🚗", label: "차" },
+  { id: "line", icon: "📏", label: "직선" },
+];
+const MODE_VERB = { walk: "걸어서", car: "차로", line: "직선" };
+
+const ENDS = [
+  { role: "origin", label: "출발", empty: "어디서 출발하나요?" },
+  { role: "dest", label: "도착", empty: "어디로 가나요?" },
+];
+
+/**
+ * 길찾기 카드(2026-12-16). 출발 → 도착 두 곳 사이의 걷기 · 차 길을 보여 준다.
+ *
+ * <p>임장 동선 카드(`RouteCard.js`)와 자리 · 바탕이 같고, 길도 같은 훅(`useRoadRoute`)으로 받는다.
+ * 다른 점은 <b>두 끝을 사람이 바꾸는 화면</b>이라는 것이다 — 출발 · 도착 줄마다 바꾸기 버튼이 있고,
+ * 가운데 ⇅ 로 서로 바꾸며, 지도 오른쪽 클릭(폰은 길게 누르기)으로도 정한다(2026-12-16 사용자 요청).
+ * 한쪽만 정해졌으면 나머지 줄이 "어디서 출발하나요?" 처럼 비어 있고 그 줄을 눌러 고른다.
+ *
+ * <p>위쪽에는 <b>걸리는 시간을 크게</b> 적는다(길찾기에서 가장 먼저 보는 값). 거리 · 택시 요금은
+ * 그 아래 작게 적는다.
+ */
+export default function DirectionsCard({
+  route,
+  left,
+  isPhone,
+  roadReady,
+  mode = "line",
+  road,
+  onModeChange,
+  onChangeEnd,
+  onSwap,
+  onSelectStop,
+  onClose,
+}) {
+  if (!route) return null;
+  const both = Boolean(route.origin && route.dest);
+  const roadState = (road && road.status) || "idle";
+  const data = roadState === "ok" ? road.data : null;
+  const leg = data && data.legs && data.legs[0];
+  const legOk = Boolean(leg && leg.ok);
+  const stopOf = (role) => route.stops.find((stop) => stop.role === role) || null;
+
+  // 위쪽 큰 숫자 — 방법과 받아 온 상태에 따라 바뀐다
+  let big = null;
+  let small = "";
+  let warn = "";
+  if (both) {
+    if (mode !== "line" && legOk) {
+      big = `약 ${formatDuration(leg.time_s)}`;
+      small = `${MODE_VERB[mode]} ${formatDistance(leg.distance_m)}`;
+      if (mode === "car" && Number(leg.taxi_fare) > 0) {
+        small += ` · 택시 약 ${Number(leg.taxi_fare).toLocaleString("ko-KR")}원`;
+      }
+    } else if (mode !== "line" && roadState === "loading") {
+      big = "길을 찾는 중…";
+    } else {
+      big = formatDistance(route.totalM);
+      small = "직선거리";
+      if (mode !== "line" && roadState === "error") warn = `길찾기를 하지 못해 직선거리로 보여 드립니다. ${road.message || ""}`;
+      if (mode !== "line" && data && !legOk) warn = "길을 찾지 못해 직선으로 이었습니다.";
+    }
+  }
+
+  return (
+    <section
+      style={
+        isPhone
+          ? cardPhoneStyle
+          : {
+              ...cardStyle,
+              left: `calc(${left}px + 0.75rem)`,
+              width: `min(340px, calc(100% - ${left}px - 4.5rem))`,
+            }
+      }
+      aria-label="길찾기"
+      aria-busy={roadState === "loading"}
+    >
+      <div style={headStyle}>
+        <span style={titleStyle}>
+          <span aria-hidden="true">🧭</span> 길찾기
+        </span>
+        <button type="button" style={closeStyle} onClick={onClose} aria-label="길찾기 닫기">
+          ✕
+        </button>
+      </div>
+
+      {both && roadReady && (
+        <div style={segStyle} role="group" aria-label="이동 방법">
+          {MODES.map((item) => {
+            const on = item.id === mode;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                style={on ? segOnStyle : segItemStyle}
+                aria-pressed={on}
+                onClick={() => onModeChange && onModeChange(item.id)}
+              >
+                <span aria-hidden="true">{item.icon}</span> {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {both && (
+        <div style={summaryStyle} role="status">
+          <span style={roadState === "loading" && mode !== "line" ? bigLoadingStyle : bigStyle}>{big}</span>
+          {small ? <span style={smallStyle}>{small}</span> : null}
+        </div>
+      )}
+      {warn && <p style={warnStyle}>{warn}</p>}
+
+      {/*
+        출발 · 도착 두 줄(2026-12-16 사용자 요청: "아이콘이 있던 세련된 UI 로"). 왼쪽 아이콘을
+        세로 점선이 잇고, 오른쪽에 "출발" 같은 작은 머리말 · 이름 · 주소를 세 줄로 적는다.
+      */}
+      <div style={endsStyle}>
+        {ENDS.map((end, index) => {
+          const stop = stopOf(end.role);
+          const place = end.role === "origin" ? route.origin : route.dest;
+          const openable = Boolean(place && place.apt_seq && onSelectStop);
+          return (
+            <React.Fragment key={end.role}>
+              {index === 1 && (
+                <div style={middleRowStyle}>
+                  <span style={middleRailStyle} aria-hidden="true" />
+                  <span style={middleLineStyle} aria-hidden="true" />
+                  {both && onSwap && (
+                    <button
+                      type="button"
+                      style={swapStyle}
+                      onClick={onSwap}
+                      aria-label="출발과 도착 서로 바꾸기"
+                      title="출발과 도착 서로 바꾸기"
+                    >
+                      ⇅
+                    </button>
+                  )}
+                </div>
+              )}
+              <div style={endRowStyle}>
+                <span style={iconColStyle}>
+                  <RouteEndIcon role={end.role} size={26} />
+                  {index === 0 && <span style={railStyle} aria-hidden="true" />}
+                </span>
+                {place ? (
+                  <button
+                    type="button"
+                    style={openable ? placeButtonStyle : placeStaticStyle}
+                    onClick={openable ? () => onSelectStop(stop) : undefined}
+                    title={openable ? `${place.name} 열기` : undefined}
+                    tabIndex={openable ? 0 : -1}
+                  >
+                    <span style={captionStyle}>{end.label}</span>
+                    <span style={placeNameStyle}>
+                      {place.current ? "내 위치" : place.name}
+                      {openable ? <span style={openMarkStyle}> ›</span> : null}
+                    </span>
+                    {place.address && !place.current ? <span style={placeAddrStyle}>{place.address}</span> : null}
+                  </button>
+                ) : (
+                  <button type="button" style={emptyStyle} onClick={() => onChangeEnd(end.role)}>
+                    <span style={captionStyle}>{end.label}</span>
+                    <span style={emptyTextStyle}>{end.empty}</span>
+                  </button>
+                )}
+                {place && (
+                  <button
+                    type="button"
+                    style={changeStyle}
+                    onClick={() => onChangeEnd(end.role)}
+                    aria-label={`${end.label} 바꾸기`}
+                  >
+                    바꾸기
+                  </button>
+                )}
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      <p style={footStyle}>
+        {isPhone ? "지도를 길게 누르면" : "지도에서 오른쪽 클릭하면"} 그 자리를 출발 · 도착으로 정할 수 있습니다.
+        {both && mode !== "line" && legOk ? " 시간은 TMAP 이 지금 계산한 값입니다." : ""}
+      </p>
+    </section>
+  );
+}
+
+// ── 스타일 — 임장 동선 카드와 같은 바탕 · 자리 ────────────────────────────────
+
+const cardBase = {
+  position: "absolute",
+  bottom: "0.75rem",
+  zIndex: 4,
+  boxSizing: "border-box",
+  padding: "0.8rem 0.85rem 0.7rem",
+  borderRadius: "14px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.surfaceSolid,
+  boxShadow: colors.shadow,
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.6rem",
+  overflowY: "auto",
+  transition: "left 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
+};
+const cardStyle = { ...cardBase, maxHeight: "calc(100% - 6rem)" };
+const cardPhoneStyle = { ...cardBase, left: "0.6rem", right: "0.6rem", bottom: "0.6rem", maxHeight: "48%" };
+
+const headStyle = { display: "flex", alignItems: "center", gap: "0.5rem" };
+const titleStyle = { fontSize: "0.92rem", fontWeight: 700, color: colors.text };
+const closeStyle = {
+  marginLeft: "auto",
+  flexShrink: 0,
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textFaint,
+  borderRadius: "999px",
+  width: "26px",
+  height: "26px",
+  fontSize: "0.76rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+
+/* 이동 방법 — 한 덩어리로 붙은 세 칸(segmented) */
+const segStyle = {
+  display: "flex",
+  padding: "3px",
+  gap: "3px",
+  borderRadius: "10px",
+  background: "rgba(4, 9, 20, 0.28)",
+  border: `1px solid ${colors.line}`,
+};
+const segItemStyle = {
+  flex: 1,
+  padding: "0.38rem 0",
+  border: "none",
+  borderRadius: "7px",
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.78rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+const segOnStyle = {
+  ...segItemStyle,
+  background: colors.accentSolid,
+  color: "#ffffff",
+  fontWeight: 700,
+  boxShadow: "0 2px 8px rgba(37, 99, 235, 0.35)",
+};
+
+const summaryStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  flexWrap: "wrap",
+  gap: "0.2rem 0.6rem",
+  padding: "0.55rem 0.7rem",
+  borderRadius: "10px",
+  background: colors.accentSoft,
+  border: `1px solid rgba(124, 176, 245, 0.25)`,
+};
+const bigStyle = {
+  fontSize: "1.35rem",
+  fontWeight: 800,
+  color: colors.text,
+  letterSpacing: "-0.01em",
+  fontVariantNumeric: "tabular-nums",
+};
+const bigLoadingStyle = { ...bigStyle, fontSize: "0.95rem", fontWeight: 600, color: colors.textSoft };
+const smallStyle = { fontSize: "0.78rem", color: colors.textSoft, fontVariantNumeric: "tabular-nums" };
+const warnStyle = { margin: 0, fontSize: "0.72rem", color: colors.warn, lineHeight: 1.45 };
+
+const endsStyle = {
+  display: "flex",
+  flexDirection: "column",
+  padding: "0.6rem 0.65rem",
+  borderRadius: "11px",
+  background: colors.raised,
+  border: `1px solid ${colors.line}`,
+};
+const endRowStyle = { display: "flex", alignItems: "flex-start", gap: "0.6rem", minWidth: 0 };
+/* 아이콘 칸 — 첫 줄 아이콘 아래로 점선을 내려 가운데 줄 · 둘째 줄 아이콘과 잇는다 */
+const iconColStyle = {
+  flexShrink: 0,
+  alignSelf: "stretch",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  width: "26px",
+};
+const railStyle = { flex: 1, minHeight: "6px", marginTop: "3px", borderLeft: `2px dotted ${colors.lineStrong}` };
+const middleRowStyle = { position: "relative", height: "16px" };
+const middleRailStyle = { position: "absolute", left: "12px", top: 0, bottom: "-3px", borderLeft: `2px dotted ${colors.lineStrong}` };
+const middleLineStyle = { position: "absolute", left: "2.2rem", right: "2.4rem", top: "50%", borderTop: `1px solid ${colors.line}` };
+const swapStyle = {
+  position: "absolute",
+  right: "0.15rem",
+  top: "50%",
+  transform: "translateY(-50%)",
+  width: "28px",
+  height: "28px",
+  borderRadius: "999px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raisedSolid,
+  color: colors.text,
+  fontSize: "0.88rem",
+  lineHeight: 1,
+  fontFamily: "inherit",
+  cursor: "pointer",
+  boxShadow: colors.shadowSoft,
+};
+const placeStaticStyle = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-start",
+  gap: "0.05rem",
+  minWidth: 0,
+  flex: 1,
+  border: "none",
+  background: "transparent",
+  padding: 0,
+  fontFamily: "inherit",
+  textAlign: "left",
+  cursor: "default",
+};
+const placeButtonStyle = { ...placeStaticStyle, cursor: "pointer" };
+const captionStyle = { fontSize: "0.66rem", fontWeight: 600, color: colors.accent, letterSpacing: "0.03em" };
+const placeNameStyle = {
+  fontSize: "0.86rem",
+  fontWeight: 700,
+  color: colors.text,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  maxWidth: "100%",
+};
+const openMarkStyle = { color: colors.textFaint, fontWeight: 400 };
+const placeAddrStyle = {
+  fontSize: "0.7rem",
+  color: colors.textFaint,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  maxWidth: "100%",
+};
+const emptyStyle = {
+  ...placeStaticStyle,
+  padding: "0.1rem 0",
+  cursor: "pointer",
+};
+const emptyTextStyle = {
+  fontSize: "0.84rem",
+  color: colors.textFaint,
+  borderBottom: `1px dashed ${colors.lineStrong}`,
+  paddingBottom: "0.1rem",
+};
+const changeStyle = {
+  flexShrink: 0,
+  alignSelf: "center",
+  padding: "0.25rem 0.6rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.line}`,
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.72rem",
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+const footStyle = { margin: 0, fontSize: "0.68rem", color: colors.textFaint, lineHeight: 1.45 };

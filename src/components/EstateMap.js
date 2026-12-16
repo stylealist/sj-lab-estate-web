@@ -11,9 +11,10 @@ import Point from "ol/geom/Point";
 import LineString from "ol/geom/LineString";
 import { containsExtent, createEmpty as createEmptyExtent, extend as extendExtent } from "ol/extent";
 import { Circle as CircleStyle, Fill, Icon, Stroke, Style, Text } from "ol/style";
-import { fromLonLat } from "ol/proj";
+import { fromLonLat, toLonLat } from "ol/proj";
 import { defaults as defaultControls } from "ol/control/defaults";
 import {
+  fetchRouteAddress,
   fetchComplexBoundary,
   fetchMapComplexes,
   fetchMapFacilities,
@@ -26,6 +27,13 @@ import {
 import { pinMatchesFilter } from "./PinFilter";
 import { FACILITY_KINDS } from "./FacilityLayers";
 import FacilityStream from "./FacilityStream";
+import RouteEndIcon, {
+  ROUTE_MARKER_ANCHOR,
+  ROUTE_MARKER_SIZE,
+  ROUTE_NAVY,
+  ROUTE_SKY,
+  routeMarkerSvg,
+} from "./RouteEndIcon";
 import { colors, pill } from "../theme";
 import useIsPhone from "../useIsPhone";
 
@@ -173,6 +181,13 @@ function EstateMap({
   */
   visitRoute,
   routeRoad,
+  /*
+    지도에서 출발 · 도착 정하기(2026-12-16 사용자 요청: "마우스 우클릭으로 출발 도착을 정할 수
+    있는 기능"). 켜져 있으면 오른쪽 클릭(폰은 길게 누르기)에 작은 메뉴를 띄우고, 고르면
+    `onMapPick({ role: "origin" | "dest", place })` 를 부른다.
+  */
+  mapPickReady,
+  onMapPick,
   // 동선을 화면에 맞출 때 비워 둘 가장자리(px, [위, 오른쪽, 아래, 왼쪽]) — 패널·카드를 피한다
   routePadding,
   // 헤더가 접히고 펴지는 동안이면 true — 그동안 그림판 크기를 묶어 둔다(아래 설명)
@@ -387,6 +402,14 @@ function EstateMap({
   const [pinLoadedAt, setPinLoadedAt] = useState(0);
   const onSelectComplexRef = useRef(onSelectComplex);
   onSelectComplexRef.current = onSelectComplex;
+  const onMapPickRef = useRef(onMapPick);
+  onMapPickRef.current = onMapPick;
+  const mapPickReadyRef = useRef(mapPickReady);
+  mapPickReadyRef.current = mapPickReady;
+  // 오른쪽 클릭 메뉴 — { x, y, lon, lat, name, address, apt_seq, loading }
+  const [pickMenu, setPickMenu] = useState(null);
+  // 길게 눌러 메뉴를 연 손가락을 뗄 때 지도는 그것을 "누름" 으로 읽는다 — 그 누름은 버린다
+  const suppressClickUntilRef = useRef(0);
   // 테두리 넓이를 바깥(상세 패널)에 알리는 통로. 효과의 의존성이 흔들리지 않게 ref 로 둔다.
   const onBoundaryAreaRef = useRef(onBoundaryArea);
   onBoundaryAreaRef.current = onBoundaryArea;
@@ -587,6 +610,10 @@ function EstateMap({
 
     map.on("singleclick", (event) => {
       // 핀을 먼저 본다 — 핀은 경계 위에 떠 있으므로 둘이 겹치면 핀이 우선이다
+      // 길게 눌러 메뉴를 연 직후의 누름은 무시한다(메뉴가 열리자마자 닫히고 핀이 열렸다)
+      if (Date.now() < suppressClickUntilRef.current) return;
+      // 지도를 누르면 오른쪽 클릭 메뉴는 닫는다(메뉴 바깥을 누른 것이다)
+      setPickMenu(null);
       const pin = map.forEachFeatureAtPixel(event.pixel, (f) => (f.get("apt_seq") ? f : null), {
         hitTolerance: 5,
       });
@@ -1253,7 +1280,9 @@ function EstateMap({
     stops.forEach((stop, i) => {
       const feature = new Feature(new Point(coords[i]));
       feature.setProperties({
-        route_order: stop.order,
+        // 길찾기의 출발 · 도착은 번호 대신 말풍선 이름표로 그린다(routeStyle)
+        route_order: stop.badge || stop.order,
+        route_end: stop.role || "",
         apt_seq: stop.apt_seq,
         apt_nm: stop.apt_nm,
         umd_nm: stop.umd_nm,
@@ -1286,6 +1315,8 @@ function EstateMap({
     }
     routeFitKeyRef.current = fitKey;
     routeFitRef.current = true;
+    // 길찾기에서 한쪽만 정한 때는 옮기지 않는다 — 방금 보고 있던 자리에서 골랐다
+    if (coords.length === 1 && visitRoute.kind === "direct") return;
     if (coords.length === 1) {
       view.animate({
         center: coords[0],
@@ -1451,9 +1482,175 @@ function EstateMap({
     return () => observer.disconnect();
   }, [frozen]);
 
+  /*
+    오른쪽 클릭(폰은 길게 누르기)으로 출발 · 도착 정하기(2026-12-16).
+
+    - 단지 핀 위에서 열면 **그 단지**가 된다(이름 · 단지 키를 함께 넘겨 도착 줄을 누르면 상세가
+      열린다). 빈 자리면 서버에 이름 · 주소를 묻는다(TMAP 주소 변환). 묻는 동안에도 고를 수 있다.
+    - **폰은 길게 누르기를 직접 잰다.** 아이폰 사파리는 contextmenu 를 보내지 않고, 안드로이드는
+      보낸다 — 둘이 겹치지 않게 터치 뒤 잠깐 동안의 contextmenu 는 버린다.
+    - 지도를 옮기거나 누르거나 Esc 를 누르면 닫는다.
+  */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return undefined;
+    const viewport = map.getViewport();
+    let lastTouchAt = 0;
+    let pressTimer = null;
+    let pressStart = null;
+    let pressFired = false;
+
+    const openAt = (clientX, clientY) => {
+      if (!mapPickReadyRef.current || !onMapPickRef.current) return false;
+      const rect = viewport.getBoundingClientRect();
+      const pixel = [clientX - rect.left, clientY - rect.top];
+      const coordinate = map.getCoordinateFromPixel(pixel);
+      if (!coordinate) return false;
+      const pin = map.forEachFeatureAtPixel(pixel, (f) => (f.get("apt_seq") && !f.get("route_order") ? f : null), {
+        hitTolerance: 5,
+      });
+      let base;
+      if (pin) {
+        const geometry = pin.getGeometry();
+        const [lon, lat] = toLonLat(geometry ? geometry.getCoordinates() : coordinate);
+        base = { lon, lat, name: pin.get("apt_nm") || "단지", address: pin.get("umd_nm") || "", apt_seq: pin.get("apt_seq") };
+      } else {
+        const [lon, lat] = toLonLat(coordinate);
+        base = { lon, lat, name: "", address: "", loading: true };
+      }
+      const at = Date.now();
+      setPickMenu({ ...base, x: pixel[0], y: pixel[1], w: rect.width, h: rect.height, at });
+      if (!pin) {
+        fetchRouteAddress(base.lon, base.lat)
+          .then((res) => {
+            setPickMenu((prev) =>
+              prev && prev.at === at
+                ? { ...prev, loading: false, name: (res && res.name) || "", address: (res && res.address) || "" }
+                : prev
+            );
+          })
+          .catch(() => {
+            setPickMenu((prev) => (prev && prev.at === at ? { ...prev, loading: false } : prev));
+          });
+      }
+      return true;
+    };
+
+    const onContextMenu = (event) => {
+      if (!mapPickReadyRef.current) return; // 꺼져 있으면 브라우저 메뉴를 그대로 둔다
+      event.preventDefault();
+      if (Date.now() - lastTouchAt < 1200) return; // 길게 누르기로 이미 열었다
+      openAt(event.clientX, event.clientY);
+    };
+    const clearPress = () => {
+      if (pressTimer) clearTimeout(pressTimer);
+      pressTimer = null;
+      pressStart = null;
+    };
+    const onPointerUp = () => {
+      if (pressFired) suppressClickUntilRef.current = Date.now() + 700;
+      pressFired = false;
+      clearPress();
+    };
+    const onPointerDown = (event) => {
+      if (event.pointerType !== "touch") return;
+      clearPress();
+      pressFired = false;
+      pressStart = [event.clientX, event.clientY];
+      pressTimer = setTimeout(() => {
+        if (pressStart && openAt(pressStart[0], pressStart[1])) {
+          lastTouchAt = Date.now();
+          pressFired = true;
+        }
+        pressTimer = null;
+      }, 550);
+    };
+    const onPointerMove = (event) => {
+      if (!pressStart) return;
+      if (Math.hypot(event.clientX - pressStart[0], event.clientY - pressStart[1]) > 8) clearPress();
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") setPickMenu(null);
+    };
+    const onMoveStart = () => setPickMenu(null);
+
+    viewport.addEventListener("contextmenu", onContextMenu);
+    viewport.addEventListener("pointerdown", onPointerDown);
+    viewport.addEventListener("pointermove", onPointerMove);
+    viewport.addEventListener("pointerup", onPointerUp);
+    viewport.addEventListener("pointercancel", clearPress);
+    window.addEventListener("keydown", onKey);
+    map.on("movestart", onMoveStart);
+    return () => {
+      clearPress();
+      viewport.removeEventListener("contextmenu", onContextMenu);
+      viewport.removeEventListener("pointerdown", onPointerDown);
+      viewport.removeEventListener("pointermove", onPointerMove);
+      viewport.removeEventListener("pointerup", onPointerUp);
+      viewport.removeEventListener("pointercancel", clearPress);
+      window.removeEventListener("keydown", onKey);
+      map.un("movestart", onMoveStart);
+    };
+  }, []);
+
+  const pickFromMenu = (role) => {
+    const menu = pickMenu;
+    setPickMenu(null);
+    if (!menu || !onMapPickRef.current) return;
+    onMapPickRef.current({
+      role,
+      place: {
+        name: menu.name || "지도에서 고른 곳",
+        address: menu.name ? menu.address : menu.address || "",
+        lon: menu.lon,
+        lat: menu.lat,
+        apt_seq: menu.apt_seq || undefined,
+        from_map: true,
+      },
+    });
+  };
+
   return (
     <div style={wrapStyle}>
       <div ref={containerRef} style={frozen ? frozenMapStyle : mapStyle} />
+
+      {pickMenu && (
+        <div
+          style={{
+            ...pickMenuStyle,
+            // 메뉴가 화면 밖으로 나가지 않게 누른 자리 기준으로 좌우 · 위아래를 고른다
+            left: Math.max(8, Math.min(pickMenu.x + 6, pickMenu.w - 244)),
+            top: pickMenu.y + 150 > pickMenu.h ? Math.max(8, pickMenu.y - 146) : pickMenu.y + 6,
+          }}
+          role="menu"
+          aria-label="여기를 출발 또는 도착으로"
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <div style={pickMenuHeadStyle}>
+            <span style={pickMenuNameStyle}>
+              <span style={pickMenuPinStyle} aria-hidden="true">
+                ⌖
+              </span>
+              {pickMenu.loading ? "주소 확인 중…" : pickMenu.name || "지도에서 고른 곳"}
+            </span>
+            {!pickMenu.loading && pickMenu.address ? <span style={pickMenuAddrStyle}>{pickMenu.address}</span> : null}
+          </div>
+          <button type="button" role="menuitem" style={pickMenuItemStyle} onMouseEnter={hoverOn} onMouseLeave={hoverOff} onClick={() => pickFromMenu("origin")}>
+            <RouteEndIcon role="origin" size={24} />
+            <span style={pickMenuTextStyle}>
+              여기서 출발
+              <span style={pickMenuSubStyle}>이곳을 출발지로</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" style={pickMenuItemStyle} onMouseEnter={hoverOn} onMouseLeave={hoverOff} onClick={() => pickFromMenu("dest")}>
+            <RouteEndIcon role="dest" size={24} />
+            <span style={pickMenuTextStyle}>
+              여기로 도착
+              <span style={pickMenuSubStyle}>이곳을 도착지로</span>
+            </span>
+          </button>
+        </div>
+      )}
 
       {/*
         지금 보고 있는 단계 — **바뀔 때만 위 가운데에서 잠깐** 알린다(2026-11-25 사용자 요청).
@@ -1787,22 +1984,56 @@ function regionStyle(feature, range) {
   임장 동선 모양(2026-12-16). 점선은 흰 밑줄 위에 파란 점선을 얹어 어느 배경지도(위성·지형)에서도
   보이게 한다. 번호 핀은 파란 원에 흰 숫자다 — 가격 말풍선(사각)과 모양이 달라 섞여 읽히지 않는다.
 */
+/*
+  선 색은 사이트 색을 쓴다(2026-12-16 사용자 요청: "선의 색을 사이트의 색채와 어울리는 색으로").
+  헤더 · 카드의 **남색 테두리** 안에 **밝은 파랑 속**을 넣는다 — 지도 단지 말풍선(남색 + 흰 테두리)과
+  같은 짜임이라 한 화면에서 한 벌로 읽힌다. 바깥의 옅은 흰 테가 밝은 지도에서도 선을 띄운다.
+*/
+// 직선(길을 못 찾았거나 직선을 골랐을 때) — 남색 점선
 const ROUTE_LINE_STYLE = [
-  new Style({ stroke: new Stroke({ color: "rgba(255, 255, 255, 0.9)", width: 6 }) }),
-  new Style({ stroke: new Stroke({ color: "#2563eb", width: 3, lineDash: [8, 7] }) }),
+  new Style({ stroke: new Stroke({ color: "rgba(255, 255, 255, 0.85)", width: 6, lineCap: "round" }) }),
+  new Style({ stroke: new Stroke({ color: ROUTE_NAVY, width: 3, lineDash: [2, 7], lineCap: "round" }) }),
 ];
-// 실제 길 — 흰 테두리 위에 진한 파랑 실선(점선 직선과 한눈에 갈리게)
+// 실제 길 — 흰 테 · 남색 테두리 · 밝은 파랑 속(점선 직선과 한눈에 갈린다)
 const ROUTE_ROAD_STYLE = [
-  new Style({ stroke: new Stroke({ color: "rgba(255, 255, 255, 0.95)", width: 7 }) }),
-  new Style({ stroke: new Stroke({ color: "#1d4ed8", width: 4, lineCap: "round", lineJoin: "round" }) }),
+  new Style({
+    stroke: new Stroke({ color: "rgba(255, 255, 255, 0.75)", width: 11, lineCap: "round", lineJoin: "round" }),
+  }),
+  new Style({ stroke: new Stroke({ color: ROUTE_NAVY, width: 8, lineCap: "round", lineJoin: "round" }) }),
+  new Style({ stroke: new Stroke({ color: ROUTE_SKY, width: 4, lineCap: "round", lineJoin: "round" }) }),
 ];
 const routePointStyles = {};
 function routeStyle(feature) {
   if (feature.get("route_road")) return ROUTE_ROAD_STYLE;
   if (feature.get("route_line")) return ROUTE_LINE_STYLE;
   const order = feature.get("route_order");
-  if (!routePointStyles[order]) {
-    routePointStyles[order] = new Style({
+  const end = feature.get("route_end");
+  if (end) {
+    /*
+      길찾기의 출발 · 도착(2026-12-16 사용자 요청: "출, 도 말고 출발, 도착으로", "아이콘이 있던
+      세련된 UI 로"). 아이콘이 든 이름표가 위에 뜨고 꼬리가 실제 자리(점)를 가리킨다.
+      경로 레이어(12)가 단지 말풍선(10)보다 위라 이름표가 가려지지 않는다.
+    */
+    if (!routePointStyles[end]) {
+      // 배지 + 이름표 + 꼬리 + 점을 한 장의 SVG 로 그린다(RouteEndIcon.js) — 카드 · 메뉴와 같은 그림이다
+      routePointStyles[end] = new Style({
+        image: new Icon({
+          src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(routeMarkerSvg(end)),
+          anchor: ROUTE_MARKER_ANCHOR,
+          anchorXUnits: "pixels",
+          anchorYUnits: "pixels",
+          size: ROUTE_MARKER_SIZE,
+          declutterMode: "none",
+        }),
+        zIndex: end === "dest" ? 121 : 120,
+      });
+    }
+    return routePointStyles[end];
+  }
+  const styleKey = String(order);
+  if (!routePointStyles[styleKey]) {
+    const rank = Number(order);
+    routePointStyles[styleKey] = new Style({
       image: new CircleStyle({
         radius: 14,
         fill: new Fill({ color: "#2563eb" }),
@@ -1813,10 +2044,10 @@ function routeStyle(feature) {
         font: "700 13px system-ui, sans-serif",
         fill: new Fill({ color: "#ffffff" }),
       }),
-      zIndex: 100 - Number(order || 0),
+      zIndex: Number.isFinite(rank) ? 100 - rank : 100,
     });
   }
-  return routePointStyles[order];
+  return routePointStyles[styleKey];
 }
 
 function boundaryStyle(feature) {
@@ -2536,6 +2767,59 @@ const facilityCardCloseStyle = {
   padding: "0 0.1rem",
   flexShrink: 0,
 };
+
+
+const hoverOn = (event) => {
+  event.currentTarget.style.background = colors.raisedHover;
+};
+const hoverOff = (event) => {
+  event.currentTarget.style.background = "transparent";
+};
+
+const pickMenuStyle = {
+  position: "absolute",
+  zIndex: 6,
+  width: "236px",
+  boxSizing: "border-box",
+  padding: "0.35rem",
+  borderRadius: "12px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.surfaceSolid,
+  boxShadow: colors.shadow,
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.15rem",
+};
+const pickMenuHeadStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.1rem",
+  padding: "0.4rem 0.5rem 0.45rem",
+  borderBottom: `1px solid ${colors.line}`,
+  marginBottom: "0.15rem",
+  minWidth: 0,
+};
+const pickMenuNameStyle = { fontSize: "0.82rem", fontWeight: 700, color: colors.text, overflowWrap: "anywhere" };
+const pickMenuAddrStyle = { fontSize: "0.7rem", color: colors.textFaint, overflowWrap: "anywhere", lineHeight: 1.4 };
+const pickMenuItemStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: "0.6rem",
+  width: "100%",
+  padding: "0.45rem 0.5rem",
+  border: "none",
+  borderRadius: "8px",
+  background: "transparent",
+  color: colors.text,
+  fontSize: "0.82rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+};
+const pickMenuTextStyle = { display: "flex", flexDirection: "column", gap: "0.05rem", lineHeight: 1.25 };
+const pickMenuSubStyle = { fontSize: "0.68rem", fontWeight: 400, color: colors.textFaint };
+const pickMenuPinStyle = { marginRight: "0.3rem", color: colors.accent, fontWeight: 400 };
 
 const wrapStyle = {
   position: "relative",

@@ -33,7 +33,9 @@ import PinFilter, { EMPTY_PIN_FILTER } from "./components/PinFilter";
 import FacilityLayers from "./components/FacilityLayers";
 import MyEstate from "./components/MyEstate";
 import RouteCard from "./components/RouteCard";
-import { buildRoute } from "./visitRoute";
+import { buildRoute, distanceM } from "./visitRoute";
+import DirectionsPicker from "./components/DirectionsPicker";
+import DirectionsCard from "./components/DirectionsCard";
 import useRoadRoute from "./useRoadRoute";
 import MyPage from "./components/MyPage";
 import MinePopover from "./components/MinePopover";
@@ -132,6 +134,46 @@ const PANEL_TABS = [
   // "로그인하면 쓸 수 있습니다" 를 설명한다. 탭을 숨기면 기능이 있는지조차 알 수 없다.
   ["mine", "내 단지"],
 ];
+
+/**
+ * 길찾기 두 끝으로 동선을 만든다(2026-12-16). 한쪽만 있어도 만든다 — 그 점만 지도에 이름표로
+ * 그리고 카드가 나머지 줄을 비워 둔다. 둘 다 없으면 null(카드를 닫는다).
+ */
+function buildDirections(origin, dest) {
+  if (!origin && !dest) return null;
+  const pointOf = (place) => ({ lon: Number(place.lon), lat: Number(place.lat) });
+  const stops = [];
+  if (origin) {
+    stops.push({
+      plan_id: "origin",
+      role: "origin",
+      order: 1,
+      badge: "출발",
+      point: pointOf(origin),
+      apt_seq: origin.apt_seq,
+      apt_nm: origin.name,
+      umd_nm: origin.current ? "" : origin.address,
+      legM: null,
+    });
+  }
+  let totalM = 0;
+  if (dest) {
+    const point = pointOf(dest);
+    totalM = origin ? distanceM(stops[0].point, point) : 0;
+    stops.push({
+      plan_id: "dest",
+      role: "dest",
+      order: stops.length + 1,
+      badge: "도착",
+      point,
+      apt_seq: dest.apt_seq,
+      apt_nm: dest.name,
+      umd_nm: dest.current ? "" : dest.address,
+      legM: origin ? totalM : null,
+    });
+  }
+  return { kind: "direct", origin: origin || null, dest: dest || null, stops, missing: [], totalM, at: Date.now() };
+}
 
 function App() {
   /*
@@ -755,6 +797,53 @@ function App() {
     [isPhone]
   );
 
+  /*
+    길찾기(2026-12-16). 두 끝(출발 · 도착)을 정하면 **임장 동선과 같은 길**로 그린다 —
+    `visitRoute.kind = "direct"` 인 두 곳짜리 동선이라 걷기 · 차 · 직선 전환, 받아 둔 길 재사용,
+    실패할 때 직선으로 돌아가기가 그대로 따라온다. 동선과 길찾기는 한 번에 하나만 보인다.
+
+    끝을 정하는 길은 셋이다. ① 단지 상세의 🧭(도착 = 그 단지) ② 출발 · 도착 고르기 창
+    (내 위치 · 장소 찾기 · 최근) ③ 지도 오른쪽 클릭(폰은 길게 누르기, 같은 날 사용자 요청).
+    한쪽만 정해졌으면 카드가 나머지 줄을 비워 두고 그 줄을 눌러 고른다.
+  */
+  const [picker, setPicker] = useState(null); // { role: "origin" | "dest" }
+  const directRoute = visitRoute && visitRoute.kind === "direct" ? visitRoute : null;
+  const applyEnds = useCallback(
+    (origin, dest) => {
+      const next = buildDirections(origin, dest);
+      setVisitRoute(next);
+      setPage("data");
+      // 폰에서는 두 끝이 다 정해지면 패널을 접는다 — 펴 둔 채로는 길이 보이지 않는다
+      if (next && next.origin && next.dest && isPhone) setPanelOpen(false);
+    },
+    [isPhone]
+  );
+  const handlePickEnd = useCallback(
+    (role, place) => {
+      const origin = role === "origin" ? place : directRoute ? directRoute.origin : null;
+      const dest = role === "dest" ? place : directRoute ? directRoute.dest : null;
+      setPicker(null);
+      applyEnds(origin, dest);
+    },
+    [directRoute, applyEnds]
+  );
+  /* 단지 상세의 🧭 — 그 단지를 도착으로 두고, 출발이 아직 없으면 고르는 창을 연다 */
+  const handleDirections = useCallback(
+    (complex) => {
+      const dest = {
+        name: complex.apt_nm,
+        address: complex.umd_nm || "",
+        lon: Number(complex.lon),
+        lat: Number(complex.lat),
+        apt_seq: complex.apt_seq,
+      };
+      const origin = directRoute ? directRoute.origin : null;
+      applyEnds(origin, dest);
+      if (!origin) setPicker({ role: "origin" });
+    },
+    [directRoute, applyEnds]
+  );
+
   /**
    * 지도 위 "내 단지" 팝업을 열 때 — 목록을 받아 온다.
    *
@@ -940,6 +1029,8 @@ function App() {
               onPinCount={setPinCount}
               memberMarks={memberMarks}
               visitRoute={visitRoute}
+              mapPickReady={roadReady && isLoggedIn()}
+              onMapPick={({ role, place }) => handlePickEnd(role, place)}
               routeRoad={mapRoad}
               /*
                 동선을 화면에 맞출 때 비울 가장자리. 큰 화면은 왼쪽에 패널 + 카드(320px)가 있다.
@@ -1015,6 +1106,8 @@ function App() {
                     reviewAskingReady={reviewAskingReady}
                     planReady={planReady}
                     onMemberChanged={() => setMemberReload((prev) => prev + 1)}
+                    directionsReady={roadReady && isLoggedIn()}
+                    onDirections={handleDirections}
                   />
                 ) : null
               }
@@ -1100,7 +1193,7 @@ function App() {
 
             {/* 같은 날 임장 동선 카드(2026-12-16). 패널 바로 오른쪽 아래 · 폰에서는 화면 아래 */}
             <RouteCard
-              route={visitRoute}
+              route={directRoute ? null : visitRoute}
               left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
               isPhone={isPhone}
               roadReady={roadReady}
@@ -1110,6 +1203,28 @@ function App() {
               onSelectStop={handleSelectComplexFromSearch}
               onClose={() => setVisitRoute(null)}
             />
+            {/* 길찾기 카드(2026-12-16). 임장 동선 카드와 같은 자리 — 한 번에 하나만 보인다 */}
+            <DirectionsCard
+              route={directRoute}
+              left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
+              isPhone={isPhone}
+              roadReady={roadReady}
+              mode={roadReady ? routeMode : "line"}
+              road={roadRoute}
+              onModeChange={setRouteMode}
+              onChangeEnd={(role) => setPicker({ role })}
+              onSwap={() => directRoute && applyEnds(directRoute.dest, directRoute.origin)}
+              onSelectStop={handleSelectComplexFromSearch}
+              onClose={() => setVisitRoute(null)}
+            />
+            {picker && (
+              <DirectionsPicker
+                role={picker.role}
+                target={directRoute ? (picker.role === "origin" ? directRoute.dest : directRoute.origin) : null}
+                onPick={(place) => handlePickEnd(picker.role, place)}
+                onClose={() => setPicker(null)}
+              />
+            )}
           </div>
         ))}
       </main>

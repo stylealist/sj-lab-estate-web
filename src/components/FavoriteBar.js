@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ToolButton from "./ToolButton";
 import {
   addFavorite,
   fetchFavoriteKeys,
@@ -51,8 +52,11 @@ function FavoriteBar({
   // 형제(임장 기록)가 무언가를 저장하면 올라간다 — 그때 별 상태를 다시 읽는다(2026-12-01)
   reloadKey,
   onChanged,
+  // "tool" 이면 단지 상세 머리말의 이름 단 버튼 줄 모양으로 그린다(ToolButton.js)
+  variant,
 }) {
   const enabled = memberReady && isLoggedIn();
+  const tool = variant === "tool";
 
   const [favorite, setFavorite] = useState(false);
   const [note, setNote] = useState("");
@@ -298,8 +302,96 @@ function FavoriteBar({
 
   if (!enabled) return null;
 
+  // 목표가 · 메모 창 위의 탭(버튼 줄 모양에서만). 메모가 있으면 탭에 점을 찍는다
+  const renderTabs = (active) => (
+    <div style={tabRowStyle} role="tablist">
+      {[
+        ["target", "🎯 목표가"],
+        ["memo", "✎ 메모"],
+      ].map(([key, text]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={active === key}
+          style={active === key ? tabOnStyle : tabStyle}
+          // 메모 칸을 벗어나며 저장(onBlur)되는 것은 그대로 둔다 — 탭을 옮겨도 적은 글이 남는다
+          onClick={() => {
+            setOpenTarget(key === "target");
+            setOpenNote(key === "memo");
+            setMessage("");
+          }}
+        >
+          {text}
+          {key === "memo" && savedNote ? <span style={tabDotStyle} aria-label="메모 있음" /> : null}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <div style={rootStyle} ref={rootRef}>
+    /*
+      버튼 줄 모양에서는 이 묶음이 자리를 갖지 않는다(display: contents) — 세 버튼이 길찾기 ·
+      기록 버튼과 한 줄을 **같은 폭으로** 나눠 가져야 한다. 쪽지는 버튼 줄 아래에 붙는다.
+    */
+    <div style={tool ? toolRootStyle : rootStyle} ref={rootRef}>
+      {tool ? (
+        <>
+          <ToolButton
+            icon={favorite ? "★" : "☆"}
+            label={confirmDrop ? "한 번 더" : favorite ? "관심 단지" : "관심 담기"}
+            tone={confirmDrop ? "danger" : favorite ? "warn" : "off"}
+            style={{ order: 1 }}
+            onClick={toggleFavorite}
+            disabled={busy}
+            aria-pressed={favorite}
+            aria-label={favorite ? "관심 단지에서 제거" : "관심 단지로 담기"}
+            title={favorite ? "관심 단지에서 제거" : "관심 단지로 담기"}
+          />
+          {/*
+            목표가와 메모는 **한 버튼**이다(2026-12-16 사용자 요청: "목표가 + 메모(목표가로 기능
+            합침)"). 둘 다 "이 단지에 대해 내가 적어 두는 것" 이라 한 창의 탭으로 묶었다.
+            버튼 순서는 관심 → 임장 계획 → 임장 기록 → 목표가 → 길찾기이고 `order` 로 정한다
+            (세 컴포넌트가 버튼을 나눠 그려 JSX 순서만으로는 섞을 수 없다).
+          */}
+          <ToolButton
+            icon={hit ? "🔔" : canTarget ? "🎯" : "✎"}
+            label={
+              !canTarget
+                ? "메모"
+                : hit
+                  ? formatManwonShort(target.target_hit_amount)
+                  : target
+                    ? formatManwonShort(target.target_amount)
+                    : "목표가"
+            }
+            tone={hit ? "warn" : target || savedNote || openTarget || openNote ? "on" : "off"}
+            dot={Boolean(savedNote)}
+            style={{ order: 4 }}
+            onClick={() => {
+              if (openTarget || openNote) {
+                setOpenTarget(false);
+                setOpenNote(false);
+              } else if (canTarget) {
+                setOpenTarget(true);
+              } else {
+                setOpenNote(true);
+              }
+            }}
+            aria-expanded={openTarget || openNote}
+            title={
+              (target
+                ? `목표 ${formatManwonShort(target.target_amount)} ${target.target_dir === "above" ? "이상" : "이하"}`
+                : canTarget
+                  ? "목표가 알림"
+                  : "") +
+              (canTarget ? " · " : "") +
+              (savedNote ? "메모 있음" : "메모")
+            }
+          />
+        </>
+      ) : (
+        <>
       <button
         type="button"
         style={confirmDrop ? starConfirmStyle : favorite ? starOnStyle : starStyle}
@@ -362,9 +454,12 @@ function FavoriteBar({
         {savedNote && <span style={dotStyle} aria-label="메모 있음" />}
       </button>
 
+        </>
+      )}
+
       {openNote && (
-        <div style={noteBoxStyle}>
-          <div style={noteHeadStyle}>내 메모</div>
+        <div style={tool ? noteBoxToolStyle : noteBoxStyle}>
+          {tool && canTarget ? renderTabs("memo") : <div style={noteHeadStyle}>내 메모</div>}
           <textarea
             style={textareaStyle}
             value={note}
@@ -406,8 +501,8 @@ function FavoriteBar({
       )}
 
       {openTarget && (
-        <div style={noteBoxStyle}>
-          <div style={noteHeadStyle}>목표가 알림</div>
+        <div style={tool ? noteBoxToolStyle : noteBoxStyle}>
+          {tool ? renderTabs("target") : <div style={noteHeadStyle}>목표가 알림</div>}
 
           {/* 입력칸은 마이페이지와 **같은 것**을 쓴다(components/TargetForm.js) */}
           <TargetForm
@@ -572,6 +667,40 @@ const noteBoxStyle = {
   background: colors.surfaceSolid,
   boxShadow: colors.shadow,
 };
+
+// 버튼 줄 아래에 폭을 꽉 채워 뜬다(버튼 줄이 머리말 폭 전체다)
+const noteBoxToolStyle = { ...noteBoxStyle, left: 0, right: 0, width: "auto", boxSizing: "border-box" };
+
+const toolRootStyle = { display: "contents" };
+
+// 목표가 · 메모 탭 — 매매/전월세 고르기와 같은 둥근 두 칸
+const tabRowStyle = {
+  display: "flex",
+  gap: "0.25rem",
+  padding: "0.2rem",
+  marginBottom: "0.55rem",
+  borderRadius: "999px",
+  background: colors.raised,
+  border: `1px solid ${colors.line}`,
+};
+const tabStyle = {
+  flex: 1,
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "0.3rem",
+  height: "28px",
+  border: "none",
+  borderRadius: "999px",
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.76rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
+};
+const tabOnStyle = { ...tabStyle, background: colors.accentSolid, color: "#ffffff" };
+const tabDotStyle = { width: "5px", height: "5px", borderRadius: "50%", background: "currentColor" };
 
 const noteHeadStyle = {
   fontSize: "0.72rem",

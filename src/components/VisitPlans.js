@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ToolButton from "./ToolButton";
 import { createPortal } from "react-dom";
 import {
   deletePlan,
@@ -11,6 +12,7 @@ import {
   updatePlanStatus,
 } from "../api";
 import { colors, ghostButton, hint, input, primaryButton } from "../theme";
+import { sheetBody, sheetFoot, sheetFrame, sheetHead } from "../sheetLayout";
 import DateCalendar, { describeYmd, todayYmd, toYmd } from "./DateCalendar";
 import Dropdown from "./Dropdown";
 import VisitReview from "./VisitReview";
@@ -313,6 +315,7 @@ function VisitPlans({
             }}
           >
             <div style={sheetStyle}>
+              <div style={sheetTopStyle}>
               <div style={sheetHeadStyle}>
                 <span style={sheetIconStyle} aria-hidden="true">
                   📅
@@ -331,6 +334,7 @@ function VisitPlans({
                 {editing.apt_nm || editing.apt_seq}
                 {editing.umd_nm ? ` · ${editing.umd_nm}` : ""} — 날짜를 바꾸면 그날로 옮깁니다.
               </p>
+              </div>
               <PlanForm
                 aptSeq={editing.apt_seq}
                 propertyType={editing.property_type || "apt"}
@@ -605,6 +609,8 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
 
   return (
     <form style={formStyle} onSubmit={submit}>
+      {/* 이 칸만 스크롤한다 — 창 머리와 저장 · 닫기 줄은 늘 보인다(sheetLayout.js) */}
+      <div style={formBodyStyle}>
       {/*
         고른 날을 글로 한 번 더 적는다. 달력에서 파랗게 칠한 칸만으로는 어느 달을 보고
         있는지 놓치기 쉽다.
@@ -700,6 +706,8 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
             카카오톡으로도 받기
           </button>
         ))}
+      </div>
+      <div style={formFootStyle}>
       {error && <div style={errorStyle}>{error}</div>}
       <div style={formActionsStyle}>
         {onClose && (
@@ -710,6 +718,7 @@ export function PlanForm({ aptSeq, propertyType = "apt", initial, onSaved, onClo
         <button type="submit" style={primaryButton} disabled={saving}>
           {saving ? "저장 중…" : "일정 저장"}
         </button>
+      </div>
       </div>
     </form>
   );
@@ -761,6 +770,8 @@ function quickDates() {
  * `position: fixed` 를 가두는 기준이 된다(비교 창·임장 창에서 겪은 함정).
  */
 export function VisitPlanButton({
+  // "tool" 이면 단지 상세 머리말의 이름 단 버튼 줄 모양(ToolButton.js)
+  variant,
   propertyType = "apt",
   aptSeq,
   planReady,
@@ -804,12 +815,24 @@ export function VisitPlanButton({
 
   return (
     <>
-      <button type="button" style={buttonStyle} onClick={() => setOpen(true)} title={title}>
-        <span style={iconStyle} aria-hidden="true">
-          📅
-        </span>
-        {plan && <span style={dotStyle} aria-hidden="true" />}
-      </button>
+      {variant === "tool" ? (
+        /* 계획이 있으면 이름 대신 그 날짜(예: 12.20)를 적는다 — 열어 보지 않아도 언제인지 보인다 */
+        <ToolButton
+          icon="📅"
+          label={plan ? String(plan.plan_date || "").slice(5).replace("-", ".") || "임장 계획" : "임장 계획"}
+          tone={plan ? "on" : "off"}
+          style={{ order: 2 }}
+          onClick={() => setOpen(true)}
+          title={title}
+        />
+      ) : (
+        <button type="button" style={buttonStyle} onClick={() => setOpen(true)} title={title}>
+          <span style={iconStyle} aria-hidden="true">
+            📅
+          </span>
+          {plan && <span style={dotStyle} aria-hidden="true" />}
+        </button>
+      )}
 
       {open &&
         createPortal(
@@ -823,6 +846,7 @@ export function VisitPlanButton({
             }}
           >
             <div style={sheetStyle}>
+              <div style={sheetTopStyle}>
               <div style={sheetHeadStyle}>
                 <span style={sheetIconStyle} aria-hidden="true">
                   📅
@@ -840,6 +864,7 @@ export function VisitPlanButton({
               <p style={sheetHintStyle}>
                 정해 두면 내 임장 노트의 임장 계획에 모입니다. 다녀오면 다녀옴으로 바꿔 주세요.
               </p>
+              </div>
               <PlanForm
                 aptSeq={aptSeq}
                 propertyType={propertyType}
@@ -1153,7 +1178,10 @@ const errorStyle = {
   창 안에서는 **테두리 없이** 둔다. 카드 안에 카드가 들어가면 선이 두 겹으로 겹쳐 보인다.
   단지 상세 본문에 바로 넣을 때를 대비해 바탕색은 그대로 둔다.
 */
-const formStyle = { display: "grid", gap: "0.6rem" };
+// 창 안에서 머리 아래를 다 쓰는 세로 틀 — 몸통이 스크롤하고 버튼 줄은 아래에 붙는다
+const formStyle = { display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 };
+const formBodyStyle = { ...sheetBody("1.2rem"), display: "grid", gap: "0.6rem", alignContent: "start" };
+const formFootStyle = sheetFoot("1.2rem");
 
 /* 고른 날을 글로 다시 보여 주는 줄 */
 const pickedStyle = {
@@ -1204,7 +1232,7 @@ const fieldLabelStyle = { fontSize: "0.72rem", fontWeight: 600, color: colors.te
 
 const inputStyle = { ...input, padding: "0.45rem 0.55rem", fontSize: "0.82rem" };
 
-const formActionsStyle = { display: "flex", gap: "0.4rem", justifyContent: "flex-end", marginTop: "0.15rem" };
+const formActionsStyle = { display: "flex", gap: "0.4rem", justifyContent: "flex-end" };
 
 /* 머리말 단추 — 관심(★)·메모·임장(📋)과 같은 모양이라 한 묶음으로 읽힌다 */
 const buttonStyle = {
@@ -1249,7 +1277,7 @@ const backStyle = {
   padding: "1rem",
 };
 
-const sheetStyle = {
+const sheetStyle = sheetFrame({
   /*
     **창을 넉넉하게 연다**(2026-12-15 사용자 지적: "팝업의 height 가 너무 작다").
     종전에는 입력칸 두 줄뿐이라 납작했다. 달력이 들어오며 본문이 생겼고, 폰에서는
@@ -1257,14 +1285,12 @@ const sheetStyle = {
   */
   width: "min(420px, 94vw)",
   maxHeight: "92vh",
-  overflowY: "auto",
   boxSizing: "border-box",
-  padding: "1.1rem 1.2rem 1.2rem",
   borderRadius: "16px",
   border: `1px solid ${colors.lineStrong}`,
   background: colors.surfaceSolid,
   boxShadow: colors.shadow,
-};
+});
 
 const sheetHeadStyle = {
   display: "flex",
@@ -1275,6 +1301,9 @@ const sheetHeadStyle = {
   color: colors.text,
   marginBottom: "0.3rem",
 };
+
+// 창 머리 — 제목과 안내 한 줄. 스크롤해도 위에 붙어 있다
+const sheetTopStyle = sheetHead("1.2rem");
 
 const sheetCloseStyle = {
   marginLeft: "auto",
@@ -1291,8 +1320,9 @@ const sheetCloseStyle = {
 
 const sheetIconStyle = { fontSize: "1.05rem", lineHeight: 1 };
 
-const sheetHintStyle = { ...hint, margin: "0 0 0.75rem" };
+const sheetHintStyle = { ...hint, margin: 0 };
 
-const sheetFootStyle = { display: "flex", justifyContent: "flex-end", marginTop: "0.5rem" };
+// 일정 지우기 줄 — 저장 줄 아래에 붙는다(스크롤하지 않는다)
+const sheetFootStyle = { display: "flex", justifyContent: "flex-end", flexShrink: 0, padding: "0 1.2rem 0.8rem" };
 
 export default VisitPlans;

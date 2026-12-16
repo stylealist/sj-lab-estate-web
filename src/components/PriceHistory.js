@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { colors } from "../theme";
+import { sheetBody, sheetFoot, sheetFrame, sheetHead } from "../sheetLayout";
 import { fetchComplexDetail, fetchComplexRentTrades, fetchComplexTrades, formatCount } from "../api";
 import DealList from "./DealList";
 
@@ -112,6 +113,9 @@ export default function PriceHistory({ propertyType, aptSeq, complex, askingPyeo
               {(complex && complex.aptNm) || aptSeq}
               {umdNm ? ` · ${umdNm}` : ""} · 실거래 신고 기준
             </div>
+
+        {/* 이 칸만 스크롤한다 — 창 머리와 아래 설명은 늘 보인다(sheetLayout.js) */}
+        <div style={bodyStyle}>
           </div>
           <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
             ✕
@@ -183,6 +187,8 @@ export default function PriceHistory({ propertyType, aptSeq, complex, askingPyeo
           <DealList rows={rows} mode={mode} limit={TRADE_LIMIT} maxHeight="min(52vh, 26rem)" />
         )}
 
+        </div>
+
         <p style={footStyle}>
           평형은 분양 평형입니다(전용면적을 전용률 75%로 환산). 신고가와 ▲▼는 받아 둔 기록 안에서
           견준 값입니다.
@@ -207,12 +213,10 @@ const backStyle = {
   padding: "1rem",
 };
 
-const sheetStyle = {
+const sheetStyle = sheetFrame({
   width: "min(560px, 94vw)",
   maxHeight: "90vh",
-  overflowY: "auto",
   boxSizing: "border-box",
-  padding: "1rem 1.1rem 1.1rem",
   borderRadius: "14px",
   border: `1px solid ${colors.lineStrong}`,
   background: colors.surfaceSolid,
@@ -220,9 +224,11 @@ const sheetStyle = {
   display: "flex",
   flexDirection: "column",
   gap: "0.6rem",
-};
+});
 
-const headStyle = { display: "flex", alignItems: "flex-start", gap: "0.6rem" };
+const headStyle = { ...sheetHead(), display: "flex", alignItems: "flex-start", gap: "0.6rem" };
+// 몸통 — 평형 · 매매/전월세 · 거래 목록. 거래 목록은 제 칸 안에서 또 스크롤한다
+const bodyStyle = { ...sheetBody(), display: "flex", flexDirection: "column", gap: "0.6rem" };
 const titleStyle = { fontSize: "0.98rem", fontWeight: 700, color: colors.text };
 const subStyle = { marginTop: "0.1rem", fontSize: "0.76rem", color: colors.textFaint };
 
@@ -288,4 +294,4 @@ const modeCountStyle = { fontSize: "0.72rem", fontWeight: 500, color: colors.tex
 
 const noteStyle = { margin: 0, fontSize: "0.82rem", color: colors.textSoft, lineHeight: 1.55 };
 const errorStyle = { ...noteStyle, color: colors.danger };
-const footStyle = { margin: 0, fontSize: "0.72rem", color: colors.textFaint, lineHeight: 1.5 };
+const footStyle = { ...sheetFoot(), margin: 0, fontSize: "0.72rem", color: colors.textFaint, lineHeight: 1.5 };

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import ToolButton from "./ToolButton";
 import { createPortal } from "react-dom";
 import {
   deleteReview,
@@ -13,6 +14,7 @@ import {
   uploadReviewFile,
 } from "../api";
 import { colors, input, primaryButton } from "../theme";
+import { sheetBody, sheetFoot, sheetFrame, sheetHead } from "../sheetLayout";
 import DateCalendar, { describeYmd } from "./DateCalendar";
 import { openVisitReport } from "./visitReport";
 import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
@@ -163,6 +165,8 @@ function VisitReview({
     (아래 주석), 임장 계획 줄은 옆이 모두 글자 단추라 아이콘만 두면 무엇인지 알기 어렵다.
   */
   label,
+  // "tool" 이면 단지 상세 머리말의 이름 단 버튼 줄 모양(ToolButton.js)
+  variant,
 }) {
   const [open, setOpen] = useState(false);
   const openSignalRef = useRef(openSignal);
@@ -372,7 +376,26 @@ function VisitReview({
   const avg = row && row.score_avg != null ? Number(row.score_avg) : null;
 
   return (
-    <div style={rootStyle} ref={rootRef}>
+    <div style={variant === "tool" ? toolRootStyle : rootStyle} ref={rootRef}>
+      {variant === "tool" ? (
+        /* 기록이 있으면 이름 대신 평균 점수(★4.0)를 적는다 */
+        <ToolButton
+          icon="📋"
+          label={avg != null ? `★${avg.toFixed(1)}` : "임장 기록"}
+          tone={row || files.length > 0 ? "warn" : "off"}
+          dot={files.length > 0}
+          style={{ order: 3 }}
+          onClick={() => setOpen((prev) => !prev)}
+          title={
+            avg != null || files.length > 0
+              ? `임장 기록 — ${avg != null ? `평균 ★${avg.toFixed(1)}` : "점수 없음"}` +
+                (files.length > 0 ? ` · 사진·동영상 ${files.length}개` : "")
+              : "임장 체크리스트 — 가 보고 느낀 점을 점수로"
+          }
+          aria-label="임장 체크리스트"
+          aria-expanded={open}
+        />
+      ) : (
       <button
         type="button"
         style={{
@@ -407,6 +430,7 @@ function VisitReview({
         {label && <span style={labelStyle}>{label}</span>}
         {(row || files.length > 0) && <span style={dotStyle} aria-hidden="true" />}
       </button>
+      )}
 
       {/*
         **화면 가운데 모달이다**(2026-12-01 사용자 지적: "임장 팝업이 너무 왼쪽에 몰려 있어").
@@ -449,6 +473,9 @@ function VisitReview({
                   </span>
                 )}
               </div>
+
+              {/* 이 칸만 스크롤한다 — 머리(제목 · ✕)와 아래 버튼 줄은 늘 보인다(sheetLayout.js) */}
+              <div style={sheetBodyStyle}>
 
           {/*
             **칸마다 이름표를 붙이고 묶음으로 나눈다**(2026-12-16 사용자 지적: "placeholder 로
@@ -680,6 +707,9 @@ function VisitReview({
             </Section>
           )}
 
+              </div>
+
+              <div style={sheetFootStyle}>
           {error && <p style={errorStyle}>{error}</p>}
 
           {confirmDrop ? (
@@ -729,6 +759,7 @@ function VisitReview({
               </button>
             </div>
               )}
+              </div>
             </div>
           </div>,
           document.body
@@ -984,6 +1015,8 @@ function pickAskingRef(row) {
 // ── 스타일 ─────────────────────────────────────────────────────────────────
 
 const rootStyle = { position: "relative", display: "inline-flex", flexShrink: 0 };
+// 버튼 줄 모양에서는 자리를 갖지 않는다 — 버튼이 줄의 한 칸을 그대로 차지한다
+const toolRootStyle = { display: "contents" };
 
 /* 아이콘 옆에 붙는 글자(임장 계획 줄에서만 쓴다) */
 /*
@@ -1046,17 +1079,19 @@ const backStyle = {
   padding: "1rem",
 };
 
-const sheetStyle = {
+// 머리 · 몸통 · 발 세 칸 틀(sheetLayout.js). 몸통만 스크롤한다
+const sheetStyle = sheetFrame({
   width: "min(720px, 94vw)",
   maxHeight: "90vh",
-  overflowY: "auto",
   boxSizing: "border-box",
-  padding: "1rem 1.1rem 1.1rem",
   borderRadius: "14px",
   border: `1px solid ${colors.lineStrong}`,
   background: colors.surfaceSolid,
   boxShadow: colors.shadow,
-};
+});
+const sheetBodyStyle = sheetBody();
+// 버튼 줄(actionRowStyle)이 위 여백을 갖고 있어 발의 위 여백은 줄인다
+const sheetFootStyle = { ...sheetFoot(), paddingTop: "0.2rem" };
 
 const sheetCloseStyle = {
   marginLeft: "auto",
@@ -1074,10 +1109,10 @@ const sheetCloseStyle = {
 const popTitleRowStyle = { display: "flex", alignItems: "center", gap: "0.5rem" };
 
 const popHeadStyle = {
+  ...sheetHead(),
   fontSize: "0.95rem",
   fontWeight: 700,
   color: colors.text,
-  marginBottom: "0.45rem",
   display: "flex",
   flexDirection: "column",
   gap: "0.1rem",

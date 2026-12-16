@@ -18,6 +18,7 @@ import {
 } from "../api";
 import TrendChart from "./TrendChart";
 import FavoriteBar from "./FavoriteBar";
+import ToolButton, { toolbarStyle } from "./ToolButton";
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 import { VisitPlanButton } from "./VisitPlans";
 import DealList, { toJeonseEquivalent } from "./DealList";
@@ -69,6 +70,8 @@ function ComplexDetail({
   reviewAskingReady,
   planReady,
   onMemberChanged,
+  directionsReady,
+  onDirections,
 }) {
   const [detail, setDetail] = useState(null);
   /*
@@ -103,6 +106,8 @@ function ComplexDetail({
     [myReview, reviewExtraReady],
   );
   const canReview = reviewReady && isLoggedIn();
+  // 기능 버튼 줄은 로그인했고 무엇이든 하나는 켜져 있을 때만 그린다(빈 줄이 여백만 차지하지 않게)
+  const showTools = isLoggedIn() && Boolean(memberReady || reviewReady || planReady || directionsReady);
   useEffect(() => {
     if (!canReview || !aptSeq) {
       setMyReview(null);
@@ -321,17 +326,26 @@ function ComplexDetail({
 
   return (
     <div style={detailStyle}>
+      {/*
+        머리말은 두 줄이다(2026-12-16 사용자 지적: "헤더 쪽이 넓은 공간이 나오는 단지들이 있어",
+        "아이콘만 세우다 보니 어떤 게 어떤 기능인지 알 수가 없어").
+        ① 위: 단지 이름 · 주소 · 표시 영역과 닫기(✕) ② 아래: 이름을 단 기능 버튼 줄.
+        종전에는 버튼 일곱 개가 제목 **옆**에 서서 제목 칸이 120px 로 눌렸고, 이름 · 주소 ·
+        면적이 네다섯 줄로 쪼개져 머리말 오른쪽이 비어 보였다.
+      */}
       <div style={headStyle}>
-        <div style={{ minWidth: 0 }}>
+        <div style={headTopStyle}>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <div style={titleStyle}>{(detail && detail.apt_nm) || aptNm || aptSeq}</div>
-          <div style={addressStyle}>
+          <div style={metaRowStyle}>
+          <span style={addressStyle}>
             {detail
               ? [detail.umd_nm, detail.jibun, detail.build_year ? `${detail.build_year}년 준공` : ""]
                   .filter(Boolean)
                   .join(" · ")
               : /* 읍면동은 핀에서 이미 받은 값이라 기다릴 필요가 없다 — 머리말이 바로 의미를 갖는다 */
                 [umdNm, "불러오는 중…"].filter(Boolean).join(" · ")}
-          </div>
+          </span>
           {/*
             지도에 그려진 주황 테두리가 덮는 넓이.
 
@@ -348,14 +362,27 @@ function ComplexDetail({
               표시 영역 약 <b>{formatArea(areaM2)}</b>
             </div>
           )}
+          </div>
+        </div>
+          <button
+            type="button"
+            style={closeStyle}
+            onClick={onClose}
+            title="닫고 단지 목록으로"
+            aria-label="닫고 단지 목록으로"
+          >
+            ✕
+          </button>
         </div>
         {/*
           제목 줄 오른쪽 = 관심 담기 · 메모 · 닫기(2026-11-25 사용자 요청으로 올라왔다).
           종전에는 머리말 **아래** 별도의 줄이라 좌우 여백이 어긋나 밀려 나온 것처럼 보였고,
           조용한 회색 단추라 있는 줄도 모르고 지나쳤다. 상세에서 가장 먼저 보는 자리에 둔다.
         */}
-        <div style={headActionsStyle}>
+        {showTools && (
+        <div style={toolbarStyle}>
           <FavoriteBar
+            variant="tool"
             propertyType={propertyType}
             aptSeq={aptSeq}
             umdNm={(detail && detail.umd_nm) || umdNm}
@@ -374,6 +401,7 @@ function ComplexDetail({
             다녀와서 쓰는 것보다 먼저다. 표가 없거나 로그인 전이면 스스로 그리지 않는다.
           */}
           <VisitPlanButton
+            variant="tool"
             propertyType={propertyType}
             aptSeq={aptSeq}
             planReady={planReady}
@@ -381,11 +409,40 @@ function ComplexDetail({
             onChanged={handleMemberChanged}
           />
           {/*
+            단지까지 길찾기(2026-12-16). 길찾기 키가 있고 로그인했고 **단지 좌표가 있을 때만**
+            그린다 — 좌표를 아직 못 받은 단지는 도착점을 정할 수 없다.
+          */}
+          {directionsReady &&
+            onDirections &&
+            detail &&
+            Number.isFinite(Number(detail.lon)) &&
+            Number.isFinite(Number(detail.lat)) &&
+            detail.lon !== null &&
+            detail.lat !== null && (
+              <ToolButton
+                icon="🧭"
+                label="길찾기"
+                style={{ order: 5 }}
+                onClick={() =>
+                  onDirections({
+                    apt_seq: aptSeq,
+                    apt_nm: detail.apt_nm || aptNm,
+                    umd_nm: detail.umd_nm || umdNm,
+                    lon: Number(detail.lon),
+                    lat: Number(detail.lat),
+                  })
+                }
+                title="여기까지 길찾기"
+                aria-label="여기까지 길찾기"
+              />
+            )}
+          {/*
             임장 체크리스트도 **같은 줄**에 둔다(2026-12-01 사용자 지적: "평수랑 같이 나오니까
             잘 안 보여"). 본문 맨 위 한 줄 막대였을 때는 바로 아래 평형 조각들과 같은 줄처럼
             보여 묻혔다. 관심·메모·목표가와 한 묶음으로 보이는 쪽이 찾기 쉽다.
           */}
           <VisitReview
+            variant="tool"
             propertyType={propertyType}
             aptSeq={aptSeq}
             reviewReady={reviewReady}
@@ -403,16 +460,8 @@ function ComplexDetail({
               buildYear: detail && detail.build_year,
             }}
           />
-          <button
-            type="button"
-            style={closeStyle}
-            onClick={onClose}
-            title="닫고 단지 목록으로"
-            aria-label="닫고 단지 목록으로"
-          >
-            ✕
-          </button>
         </div>
+        )}
       </div>
 
       {/*
@@ -851,26 +900,38 @@ const detailStyle = {
 };
 
 const headStyle = {
-  display: "flex",
-  alignItems: "flex-start",
-  justifyContent: "space-between",
-  gap: "0.6rem",
-  padding: "0.7rem 0.85rem 0.6rem",
+  padding: "0.75rem 0.85rem 0.75rem",
   borderBottom: `1px solid ${colors.line}`,
   background: colors.raised,
 };
 
+const headTopStyle = { display: "flex", alignItems: "flex-start", gap: "0.6rem" };
+
+// 이름은 두 줄까지 적는다(긴 단지 이름이 "삼성동…" 처럼 잘려 무엇인지 알 수 없었다)
 const titleStyle = {
   fontFamily: "Poppins, Inter, sans-serif",
-  fontSize: "1.02rem",
+  fontSize: "1.05rem",
   fontWeight: 700,
   color: colors.text,
-  whiteSpace: "nowrap",
+  lineHeight: 1.3,
+  wordBreak: "keep-all",
+  overflowWrap: "anywhere",
+  display: "-webkit-box",
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: "vertical",
   overflow: "hidden",
-  textOverflow: "ellipsis",
 };
 
-const addressStyle = { marginTop: "0.2rem", fontSize: "0.82rem", color: colors.textSoft, lineHeight: 1.45 };
+// 주소와 표시 영역을 한 줄에 잇고, 모자라면 다음 줄로 넘긴다
+const metaRowStyle = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: "0.3rem 0.45rem",
+  marginTop: "0.25rem",
+};
+
+const addressStyle = { fontSize: "0.8rem", color: colors.textSoft, lineHeight: 1.45 };
 
 /**
  * 단지 영역 넓이 — 지도 테두리 색(주황)과 같은 계열로 적어 "저 테두리의 값"임을 잇는다.
@@ -879,8 +940,8 @@ const addressStyle = { marginTop: "0.2rem", fontSize: "0.82rem", color: colors.t
  * 거의 안 보였다). 같은 "주황 계열" 을 유지하되 **밝은 쪽**으로 뒤집는다.
  */
 const areaStyle = {
-  marginTop: "0.35rem",
-  fontSize: "0.78rem",
+  fontSize: "0.74rem",
+  whiteSpace: "nowrap",
   color: colors.areaText,
   background: colors.warnSoft,
   border: `1px solid ${colors.areaLine}`,
@@ -890,19 +951,13 @@ const areaStyle = {
 };
 
 // 관심·메모·닫기가 제목 줄 오른쪽에 함께 선다. 제목이 길어져도(ellipsis) 이쪽은 줄지 않는다.
-const headActionsStyle = {
-  display: "flex",
-  alignItems: "center",
-  gap: "0.3rem",
-  flexShrink: 0,
-};
-
+/** 길찾기 버튼 — 옆의 📅 · 📝 버튼과 같은 크기 · 모양이다. */
 const closeStyle = {
   border: `1px solid ${colors.line}`,
   background: colors.raised,
-  borderRadius: "8px",
-  width: "26px",
-  height: "26px",
+  borderRadius: "999px",
+  width: "28px",
+  height: "28px",
   cursor: "pointer",
   color: colors.textSoft,
   flexShrink: 0,
