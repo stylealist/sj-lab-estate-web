@@ -58,6 +58,9 @@ function ComplexDetail({
   aptSeq,
   umdNm,
   aptNm,
+  // 핀 · 목록 · 검색에서 이미 아는 좌표 — 상세를 받기 전에도 길찾기 버튼을 그린다
+  knownLon,
+  knownLat,
   fromYm,
   toYm,
   areaM2,
@@ -108,6 +111,22 @@ function ComplexDetail({
   const canReview = reviewReady && isLoggedIn();
   // 기능 버튼 줄은 로그인했고 무엇이든 하나는 켜져 있을 때만 그린다(빈 줄이 여백만 차지하지 않게)
   const showTools = isLoggedIn() && Boolean(memberReady || reviewReady || planReady || directionsReady);
+  /*
+    길찾기 도착점(2026-12-17 사용자 지적: 단지를 누르면 길찾기 버튼이 없다가 나옴).
+    종전에는 상세 응답의 좌표가 와야 버튼을 그려, 그 시군구를 처음 볼 때(약 2초) 버튼 줄이
+    한 번 다시 짜였다. 이제 핀 · 목록에서 넘겨받은 좌표를 먼저 쓰고, 그것도 없으면 상세를
+    받는 동안 버튼을 **누를 수 없는 채로** 미리 그려 둔다. 상세가 와서 좌표가 없다고 확인될
+    때만 버튼을 뺀다.
+  */
+  const validPoint = (lon, lat) => {
+    const x = Number(lon);
+    const y = Number(lat);
+    return lon != null && lat != null && Number.isFinite(x) && Number.isFinite(y) && x !== 0 && y !== 0
+      ? { lon: x, lat: y }
+      : null;
+  };
+  const destPoint = (detail && validPoint(detail.lon, detail.lat)) || validPoint(knownLon, knownLat);
+  const directionsWaiting = !destPoint && !detail && !error;
   useEffect(() => {
     if (!canReview || !aptSeq) {
       setMyReview(null);
@@ -412,24 +431,20 @@ function ComplexDetail({
             단지까지 길찾기(2026-12-16). 길찾기 키가 있고 로그인했고 **단지 좌표가 있을 때만**
             그린다 — 좌표를 아직 못 받은 단지는 도착점을 정할 수 없다.
           */}
-          {directionsReady &&
-            onDirections &&
-            detail &&
-            Number.isFinite(Number(detail.lon)) &&
-            Number.isFinite(Number(detail.lat)) &&
-            detail.lon !== null &&
-            detail.lat !== null && (
+          {directionsReady && onDirections && (destPoint || directionsWaiting) && (
               <ToolButton
                 icon="🧭"
                 label="길찾기"
                 style={{ order: 5 }}
+                disabled={!destPoint}
                 onClick={() =>
+                  destPoint &&
                   onDirections({
                     apt_seq: aptSeq,
-                    apt_nm: detail.apt_nm || aptNm,
-                    umd_nm: detail.umd_nm || umdNm,
-                    lon: Number(detail.lon),
-                    lat: Number(detail.lat),
+                    apt_nm: (detail && detail.apt_nm) || aptNm,
+                    umd_nm: (detail && detail.umd_nm) || umdNm,
+                    lon: destPoint.lon,
+                    lat: destPoint.lat,
                   })
                 }
                 title="여기까지 길찾기"

@@ -619,7 +619,13 @@ function EstateMap({
       });
       if (pin) {
         setFacilityPick(null);
-        if (onSelectComplexRef.current) onSelectComplexRef.current(pin.getProperties());
+        if (onSelectComplexRef.current) {
+          // 핀 좌표를 함께 넘긴다 — 상세를 받기 전부터 길찾기 버튼을 그릴 수 있다(2026-12-17)
+          const props = pin.getProperties();
+          const geometry = pin.getGeometry();
+          const [lon, lat] = geometry ? toLonLat(geometry.getCoordinates()) : [null, null];
+          onSelectComplexRef.current({ ...props, lon, lat });
+        }
         return;
       }
       /*

@@ -67,9 +67,11 @@ const dotStyle = {
 };
 
 /** 아이콘 + 이름 버튼. 나머지 속성(onClick · title · aria-*)은 그대로 버튼에 붙는다. */
-export default function ToolButton({ icon, label, tone = "off", dot = false, style, ...rest }) {
+export default function ToolButton({ icon, label, tone = "off", dot = false, style, disabled, ...rest }) {
+  // 누를 수 없을 때(정보를 받는 중)는 흐리게 — 자리는 그대로 지켜 버튼 줄이 다시 짜이지 않는다
+  const look = disabled ? { opacity: 0.45, cursor: "default" } : null;
   return (
-    <button type="button" style={{ ...toolButtonStyle(tone), ...style }} {...rest}>
+    <button type="button" style={{ ...toolButtonStyle(tone), ...style, ...look }} disabled={disabled} {...rest}>
       <span style={iconStyle} aria-hidden="true">
         {icon}
       </span>

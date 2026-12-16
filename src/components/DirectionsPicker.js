@@ -42,8 +42,11 @@ function forgetRecent(place) {
 /**
  * 길찾기의 출발 · 도착 고르기(2026-12-16 사용자 요청: "길찾기 기능을 넣어줄 수 있어?").
  *
- * <p>`role` 이 `origin` 이면 출발을, `dest` 면 도착을 고른다. `target` 은 **반대쪽 끝**이다 —
- * 제목에 적고, 장소를 찾을 때 그 근처를 먼저 보여 주는 기준점이 된다.
+ * <p>창 위쪽에 **출발지 줄과 도착지 줄이 함께** 있다(2026-12-17 사용자 요청: "출발지(옆에 지금
+ * 내 위치에서 출발 버튼), 도착지 이런 식으로"). 종전에는 한 번에 한쪽만 보여 줘서 반대쪽이
+ * 무엇인지 제목 글로만 알 수 있었다. `role` 이 지금 찾는 줄이고, 그 줄만 글을 넣는 칸이 된다.
+ * 다른 줄을 누르면 `onRoleChange` 로 그 줄을 찾는다. 출발지 줄 옆이 **내 위치**, 도착지 줄 옆이
+ * **⇅ 바꾸기**다. 반대쪽 끝은 장소를 찾을 때 그 근처를 먼저 보여 주는 기준점이 된다.
  *
  * <p>세 가지로 고른다. **지금 내 위치**(임장 현장에서 폰으로) · **장소 검색**(역 · 주소 · 건물 이름,
  * TMAP 장소 검색) · **최근 출발지**(이 브라우저에 다섯 곳). 검색은 글자를 칠 때마다가 아니라
@@ -52,7 +55,7 @@ function forgetRecent(place) {
  * <p>고르면 `onPick({ name, address, lon, lat, current })` 을 부르고 창을 닫는다. 길은 App 이
  * 임장 동선과 같은 길(카드 · 지도 선 · 걷기/차 전환)로 그린다.
  */
-export default function DirectionsPicker({ role = "origin", target, onPick, onClose }) {
+export default function DirectionsPicker({ role = "origin", origin, dest, onPick, onRoleChange, onSwap, onClose }) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState({ status: "idle", items: [], message: "" });
   const [locating, setLocating] = useState(false);
@@ -69,12 +72,20 @@ export default function DirectionsPicker({ role = "origin", target, onPick, onCl
 
   const isOrigin = role !== "dest";
   const roleLabel = isOrigin ? "출발" : "도착";
-  const other = target || null;
+  const other = (isOrigin ? dest : origin) || null;
 
-  const pick = (place) => {
+  // 찾는 줄이 바뀌면 앞 줄에서 찾던 글 · 결과를 지운다
+  useEffect(() => {
+    setQuery("");
+    setState({ status: "idle", items: [], message: "" });
+  }, [role]);
+
+  const pickFor = (which, place) => {
     saveRecent(place);
-    onPick(place);
+    setRecent(readRecent());
+    onPick(which, place);
   };
+  const pick = (place) => pickFor(role, place);
 
   const search = (event) => {
     if (event) event.preventDefault();
@@ -112,7 +123,8 @@ export default function DirectionsPicker({ role = "origin", target, onPick, onCl
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setLocating(false);
-        pick({
+        // 내 위치 버튼은 출발지 줄에 있다 — 도착지를 찾던 중에 눌러도 출발이 된다
+        pickFor("origin", {
           name: "내 위치",
           address: "",
           lon: position.coords.longitude,
@@ -132,119 +144,173 @@ export default function DirectionsPicker({ role = "origin", target, onPick, onCl
     );
   };
 
+  const ends = [
+    { role: "origin", label: "출발지", value: origin, empty: "어디서 출발하나요?" },
+    { role: "dest", label: "도착지", value: dest, empty: "어디로 가나요?" },
+  ];
+  const loading = state.status === "loading";
+
   return createPortal(
     <div
       style={backStyle}
       role="dialog"
       aria-modal="true"
-      aria-label={`${roleLabel} 고르기`}
+      aria-label="길찾기 출발 · 도착 고르기"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div style={sheetStyle}>
         <div style={topStyle}>
-        <div style={headStyle}>
-          <RouteEndIcon role={role} size={30} />
-          <span style={titleBoxStyle}>
-            <span style={roleCaptionStyle}>{roleLabel} 고르기</span>
-            <span>{isOrigin ? "어디서 출발하나요?" : "어디로 가나요?"}</span>
-          </span>
-          <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
-            ✕
-          </button>
-        </div>
-        <p style={{ ...hint, margin: 0 }}>
-          {other && other.name
-            ? `${other.name}${isOrigin ? "까지" : "에서"} 가는 길을 걷기와 차로 보여 드립니다.`
-            : "걷기와 차로 가는 길을 함께 보여 드립니다."}{" "}
-          지도에서 오른쪽 클릭(폰은 길게 누르기)으로도 고를 수 있습니다.
-        </p>
+          <div style={headStyle}>
+            <span aria-hidden="true">🧭</span> 길찾기
+            <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
+              ✕
+            </button>
+          </div>
+
+          {/* 출발지 · 도착지 두 줄 — 지금 찾는 줄만 글을 넣는 칸이다 */}
+          <div style={endsStyle}>
+            {ends.map((end, index) => {
+              const active = end.role === role;
+              return (
+                <React.Fragment key={end.role}>
+                  {index === 1 && <span style={railStyle} aria-hidden="true" />}
+                  <div style={endRowStyle}>
+                    <span style={endIconStyle}>
+                      <RouteEndIcon role={end.role} size={26} />
+                    </span>
+                    <div style={endMainStyle}>
+                      <span style={active ? endCaptionOnStyle : endCaptionStyle}>{end.label}</span>
+                      {active ? (
+                        <form style={fieldFormStyle} onSubmit={search} role="search">
+                          <input
+                            style={fieldInputStyle}
+                            value={query}
+                            onChange={(event) => setQuery(event.target.value)}
+                            /* 폰(360px)에서는 칸이 좁아 찾기 버튼에 가리지 않을 만큼만 적는다 */
+                            placeholder={end.value ? end.value.name : "역·주소·건물"}
+                            aria-label={`${end.role === "origin" ? "출발" : "도착"} 찾기`}
+                            maxLength={50}
+                            enterKeyHint="search"
+                            autoFocus
+                          />
+                          <button type="submit" style={fieldSearchStyle} disabled={loading} aria-label="찾기">
+                            {loading ? "…" : "찾기"}
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          style={fieldIdleStyle}
+                          onClick={() => onRoleChange && onRoleChange(end.role)}
+                          aria-label={`${end.label} 바꾸기`}
+                        >
+                          <span style={end.value ? fieldValueStyle : fieldEmptyStyle}>
+                            {end.value ? end.value.name : end.empty}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    {end.role === "origin" ? (
+                      <button
+                        type="button"
+                        style={sideButtonStyle}
+                        onClick={locate}
+                        disabled={locating}
+                        title="지금 내 위치에서 출발"
+                        aria-label="지금 내 위치에서 출발"
+                      >
+                        <span style={sideIconStyle} aria-hidden="true">
+                          ◎
+                        </span>
+                        <span>{locating ? "찾는 중" : "내 위치"}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        style={origin || dest ? sideButtonStyle : { ...sideButtonStyle, opacity: 0.45, cursor: "default" }}
+                        onClick={() => onSwap && onSwap()}
+                        disabled={!(origin || dest)}
+                        title="출발 · 도착 서로 바꾸기"
+                        aria-label="출발 · 도착 서로 바꾸기"
+                      >
+                        <span style={sideIconStyle} aria-hidden="true">
+                          ⇅
+                        </span>
+                        <span>바꾸기</span>
+                      </button>
+                    )}
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
+          {locateError && (
+            <p style={warnStyle} role="status">
+              {locateError}
+            </p>
+          )}
         </div>
 
-        {/* 이 칸만 스크롤한다 — 창 머리와 닫기 줄은 늘 보인다(sheetLayout.js) */}
+        {/* 이 칸만 스크롤한다 — 두 줄과 닫기 줄은 늘 보인다(sheetLayout.js) */}
         <div style={bodyStyle}>
+          {state.message && (
+            <p style={state.status === "error" ? warnStyle : { ...hint, margin: "0.2rem 0 0" }} role="status">
+              {state.message}
+            </p>
+          )}
 
-        <button type="button" style={locateStyle} onClick={locate} disabled={locating}>
-          <span style={locateIconStyle} aria-hidden="true">
-            ◎
-          </span>
-          {locating ? "위치를 찾는 중…" : isOrigin ? "지금 내 위치에서 출발" : "지금 내 위치로 도착"}
-        </button>
-        {locateError && (
-          <p style={warnStyle} role="status">
-            {locateError}
+          {state.items.length > 0 && (
+            <>
+              <div style={sectionStyle}>{roleLabel}지로 고를 곳</div>
+              <ul style={listStyle} aria-label="찾은 곳">
+                {state.items.map((place, index) => (
+                  <li key={`${place.name}-${index}`}>
+                    <button type="button" style={placeStyle} onClick={() => pick(place)}>
+                      <span style={placeNameStyle}>{place.name}</span>
+                      {place.address ? <span style={placeAddrStyle}>{place.address}</span> : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {state.items.length === 0 && recent.length > 0 && (
+            <>
+              <div style={sectionStyle}>최근에 고른 곳</div>
+              <ul style={listStyle} aria-label="최근에 고른 곳">
+                {recent.map((place) => (
+                  <li key={`${place.name}-${place.address}`} style={recentRowStyle}>
+                    <button type="button" style={{ ...placeStyle, flex: 1 }} onClick={() => pick(place)}>
+                      <span style={placeNameStyle}>{place.name}</span>
+                      {place.address ? <span style={placeAddrStyle}>{place.address}</span> : null}
+                    </button>
+                    <button
+                      type="button"
+                      style={forgetStyle}
+                      onClick={() => {
+                        forgetRecent(place);
+                        setRecent(readRecent());
+                      }}
+                      aria-label={`${place.name} 최근 목록에서 지우기`}
+                      title="지우기"
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <p style={{ ...hint, margin: "0.9rem 0 0" }}>
+            {other && other.name
+              ? `${other.name} 근처부터 찾아 드립니다. `
+              : ""}
+            지도에서 오른쪽 클릭(폰은 길게 누르기)으로도 고를 수 있습니다.
           </p>
-        )}
-
-        <div style={orStyle} aria-hidden="true">
-          <span style={orLineStyle} />
-          또는 찾기
-          <span style={orLineStyle} />
-        </div>
-
-        <form style={formStyle} onSubmit={search} role="search">
-          <input
-            style={searchInputStyle}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="역 · 주소 · 건물 이름 (예: 강남역)"
-            aria-label={`${roleLabel} 찾기`}
-            maxLength={50}
-            enterKeyHint="search"
-          />
-          <button type="submit" style={searchButtonStyle} disabled={state.status === "loading"}>
-            {state.status === "loading" ? "찾는 중" : "찾기"}
-          </button>
-        </form>
-
-        {state.message && (
-          <p style={state.status === "error" ? warnStyle : { ...hint, margin: "0.5rem 0 0" }} role="status">
-            {state.message}
-          </p>
-        )}
-
-        {state.items.length > 0 && (
-          <ul style={listStyle} aria-label="찾은 곳">
-            {state.items.map((place, index) => (
-              <li key={`${place.name}-${index}`}>
-                <button type="button" style={placeStyle} onClick={() => pick(place)}>
-                  <span style={placeNameStyle}>{place.name}</span>
-                  {place.address ? <span style={placeAddrStyle}>{place.address}</span> : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {state.items.length === 0 && recent.length > 0 && (
-          <>
-            <div style={sectionStyle}>최근에 고른 곳</div>
-            <ul style={listStyle} aria-label="최근에 고른 곳">
-              {recent.map((place) => (
-                <li key={`${place.name}-${place.address}`} style={recentRowStyle}>
-                  <button type="button" style={{ ...placeStyle, flex: 1 }} onClick={() => pick(place)}>
-                    <span style={placeNameStyle}>{place.name}</span>
-                    {place.address ? <span style={placeAddrStyle}>{place.address}</span> : null}
-                  </button>
-                  <button
-                    type="button"
-                    style={forgetStyle}
-                    onClick={() => {
-                      forgetRecent(place);
-                      setRecent(readRecent());
-                    }}
-                    aria-label={`${place.name} 최근 목록에서 지우기`}
-                    title="지우기"
-                  >
-                    ✕
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-
         </div>
 
         <div style={footStyle}>
@@ -289,7 +355,7 @@ const headStyle = {
   fontSize: "1rem",
   fontWeight: 700,
   color: colors.text,
-  marginBottom: "0.55rem",
+  marginBottom: "0.75rem",
 };
 const closeStyle = {
   marginLeft: "auto",
@@ -304,52 +370,98 @@ const closeStyle = {
   fontFamily: "inherit",
   cursor: "pointer",
 };
-const titleBoxStyle = { display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.25 };
-const roleCaptionStyle = { fontSize: "0.7rem", fontWeight: 600, color: colors.accent, letterSpacing: "0.02em" };
-const locateStyle = {
-  ...ghostButton,
-  width: "100%",
-  justifyContent: "center",
+const endsStyle = {
+  position: "relative",
+  display: "grid",
   gap: "0.45rem",
-  padding: "0.68rem 0.8rem",
-  borderRadius: "11px",
-  fontSize: "0.86rem",
-  fontWeight: 600,
-  border: `1px solid rgba(124, 176, 245, 0.45)`,
-  background: colors.accentSoft,
-  color: colors.text,
+  padding: "0.7rem",
+  borderRadius: "13px",
+  border: `1px solid ${colors.line}`,
+  background: colors.raised,
 };
-const locateIconStyle = { fontSize: "1rem", lineHeight: 1, color: colors.accent };
-const orStyle = {
-  display: "flex",
-  alignItems: "center",
-  gap: "0.6rem",
-  margin: "0.85rem 0 0.55rem",
-  fontSize: "0.7rem",
-  color: colors.textFaint,
+// 두 아이콘을 잇는 점선 — 출발에서 도착으로 이어진다는 표시
+const railStyle = {
+  position: "absolute",
+  left: "calc(0.7rem + 12px)",
+  top: "calc(0.7rem + 50px)",
+  height: "calc(100% - 1.4rem - 78px)",
+  borderLeft: `2px dotted ${colors.lineStrong}`,
 };
-const orLineStyle = { flex: 1, height: "1px", background: colors.line };
-const formStyle = { display: "flex", gap: "0.4rem" };
+const endRowStyle = { display: "flex", alignItems: "flex-end", gap: "0.5rem", minWidth: 0 };
+const endIconStyle = { flexShrink: 0, height: "40px", display: "flex", alignItems: "center" };
+const endMainStyle = { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "0.2rem" };
+const endCaptionStyle = { fontSize: "0.7rem", fontWeight: 600, color: colors.textFaint, paddingLeft: "0.15rem" };
+const endCaptionOnStyle = { ...endCaptionStyle, color: colors.accent };
+const fieldFormStyle = { display: "flex", minWidth: 0, position: "relative" };
 /* 글자가 테두리에 붙지 않게 안쪽 여백을 준다(2026-12-16 사용자 지적: "placeholder 가 너무 왼쪽에 딱 붙어 있어") */
-const searchInputStyle = {
+const fieldInputStyle = {
   ...input,
   flex: 1,
   minWidth: 0,
   height: "40px",
-  padding: "0 0.85rem",
-  borderRadius: "11px",
+  padding: "0 3.4rem 0 0.8rem",
+  borderRadius: "10px",
+  border: `1px solid ${colors.accent}`,
 };
-const searchButtonStyle = {
+// 찾기 버튼은 칸 안 오른쪽 끝에 붙인다 — 줄마다 옆 버튼(내 위치 · 바꾸기)이 있어 자리가 좁다
+const fieldSearchStyle = {
   ...primaryButton,
-  flexShrink: 0,
-  height: "40px",
-  padding: "0 1rem",
-  borderRadius: "11px",
+  position: "absolute",
+  right: "4px",
+  top: "4px",
+  height: "32px",
+  padding: "0 0.7rem",
+  borderRadius: "8px",
+  fontSize: "0.78rem",
   justifyContent: "center",
 };
+const fieldIdleStyle = {
+  display: "flex",
+  alignItems: "center",
+  height: "40px",
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "0 0.8rem",
+  borderRadius: "10px",
+  border: `1px solid ${colors.line}`,
+  background: colors.surfaceSolid,
+  fontFamily: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+  minWidth: 0,
+};
+const fieldValueStyle = {
+  fontSize: "0.86rem",
+  fontWeight: 600,
+  color: colors.text,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+const fieldEmptyStyle = { ...fieldValueStyle, fontWeight: 400, color: colors.textFaint };
+const sideButtonStyle = {
+  flexShrink: 0,
+  width: "58px",
+  height: "40px",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "1px",
+  borderRadius: "10px",
+  border: `1px solid rgba(124, 176, 245, 0.45)`,
+  background: colors.accentSoft,
+  color: colors.text,
+  fontSize: "0.66rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+};
+const sideIconStyle = { fontSize: "0.9rem", lineHeight: 1, color: colors.accent };
 const warnStyle = { margin: "0.5rem 0 0", fontSize: "0.76rem", color: colors.warn, lineHeight: 1.45 };
 const listStyle = { listStyle: "none", margin: "0.6rem 0 0", padding: 0, display: "grid", gap: "0.3rem" };
-const sectionStyle = { marginTop: "0.9rem", fontSize: "0.74rem", fontWeight: 700, color: colors.textSoft };
+const sectionStyle = { marginTop: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: colors.textSoft };
 const recentRowStyle = { display: "flex", gap: "0.3rem", alignItems: "stretch" };
 const placeStyle = {
   display: "flex",

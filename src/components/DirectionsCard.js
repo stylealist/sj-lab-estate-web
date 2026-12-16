@@ -37,6 +37,9 @@ export default function DirectionsCard({
   onChangeEnd,
   onSwap,
   onSelectStop,
+  // 폰에서 접어 둔 상태 — 시간 · 거리와 걷기/차 버튼만 한 덩어리로 보인다(2026-12-17)
+  collapsed = false,
+  onToggleCollapsed,
   onClose,
 }) {
   if (!route) return null;
@@ -68,11 +71,16 @@ export default function DirectionsCard({
     }
   }
 
+  // 두 끝이 다 있어야 접는다 — 한쪽이 비었으면 그 줄을 눌러 골라야 한다
+  const folded = collapsed && both;
+
   return (
     <section
       style={
         isPhone
-          ? cardPhoneStyle
+          ? folded
+            ? cardPhoneFoldedStyle
+            : cardPhoneStyle
           : {
               ...cardStyle,
               left: `calc(${left}px + 0.75rem)`,
@@ -83,10 +91,35 @@ export default function DirectionsCard({
       aria-busy={roadState === "loading"}
     >
       <div style={headStyle}>
-        <span style={titleStyle}>
-          <span aria-hidden="true">🧭</span> 길찾기
-        </span>
-        <button type="button" style={closeStyle} onClick={onClose} aria-label="길찾기 닫기">
+        {folded ? (
+          /* 접었을 때는 제목 자리에 시간 · 거리를 바로 적는다(가장 먼저 보는 값) */
+          <span style={foldSummaryStyle} role="status">
+            <span aria-hidden="true">🧭</span>
+            <span style={roadState === "loading" && mode !== "line" ? foldBigLoadingStyle : foldBigStyle}>{big}</span>
+            {small ? <span style={foldSmallStyle}>{small}</span> : null}
+          </span>
+        ) : (
+          <span style={titleStyle}>
+            <span aria-hidden="true">🧭</span> 길찾기
+          </span>
+        )}
+        {both && onToggleCollapsed && (
+          <button
+            type="button"
+            style={foldButtonStyle}
+            onClick={onToggleCollapsed}
+            aria-expanded={!folded}
+            title={folded ? "출발 · 도착 보기" : "접어서 지도 넓게 보기"}
+          >
+            {folded ? "펼치기 ▴" : "접기 ▾"}
+          </button>
+        )}
+        <button
+          type="button"
+          style={both && onToggleCollapsed ? { ...closeStyle, marginLeft: 0 } : closeStyle}
+          onClick={onClose}
+          aria-label="길찾기 닫기"
+        >
           ✕
         </button>
       </div>
@@ -110,7 +143,7 @@ export default function DirectionsCard({
         </div>
       )}
 
-      {both && (
+      {both && !folded && (
         <div style={summaryStyle} role="status">
           <span style={roadState === "loading" && mode !== "line" ? bigLoadingStyle : bigStyle}>{big}</span>
           {small ? <span style={smallStyle}>{small}</span> : null}
@@ -122,6 +155,7 @@ export default function DirectionsCard({
         출발 · 도착 두 줄(2026-12-16 사용자 요청: "아이콘이 있던 세련된 UI 로"). 왼쪽 아이콘을
         세로 점선이 잇고, 오른쪽에 "출발" 같은 작은 머리말 · 이름 · 주소를 세 줄로 적는다.
       */}
+      {!folded && (
       <div style={endsStyle}>
         {ENDS.map((end, index) => {
           const stop = stopOf(end.role);
@@ -188,10 +222,14 @@ export default function DirectionsCard({
         })}
       </div>
 
+      )}
+
+      {!folded && (
       <p style={footStyle}>
         {isPhone ? "지도를 길게 누르면" : "지도에서 오른쪽 클릭하면"} 그 자리를 출발 · 도착으로 정할 수 있습니다.
         {both && mode !== "line" && legOk ? " 시간은 TMAP 이 지금 계산한 값입니다." : ""}
       </p>
+      )}
     </section>
   );
 }
@@ -215,7 +253,40 @@ const cardBase = {
   transition: "left 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
 };
 const cardStyle = { ...cardBase, maxHeight: "calc(100% - 6rem)" };
+// 접었을 때 — 높이를 정하지 않고 내용(머리 한 줄 + 걷기/차)만큼만 차지한다
+const foldSummaryStyle = { display: "flex", alignItems: "baseline", gap: "0.4rem", minWidth: 0, flex: 1, overflow: "hidden" };
+const foldBigStyle = {
+  fontSize: "1.15rem",
+  fontWeight: 800,
+  color: colors.text,
+  whiteSpace: "nowrap",
+  fontVariantNumeric: "tabular-nums",
+};
+const foldBigLoadingStyle = { ...foldBigStyle, fontSize: "0.88rem", fontWeight: 600, color: colors.textSoft };
+const foldSmallStyle = {
+  fontSize: "0.74rem",
+  color: colors.textSoft,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  minWidth: 0,
+};
+const foldButtonStyle = {
+  marginLeft: "auto",
+  flexShrink: 0,
+  padding: "0.25rem 0.6rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raised,
+  color: colors.text,
+  fontSize: "0.72rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+};
 const cardPhoneStyle = { ...cardBase, left: "0.6rem", right: "0.6rem", bottom: "0.6rem", maxHeight: "48%" };
+const cardPhoneFoldedStyle = { ...cardPhoneStyle, maxHeight: "none" };
 
 const headStyle = { display: "flex", alignItems: "center", gap: "0.5rem" };
 const titleStyle = { fontSize: "0.92rem", fontWeight: 700, color: colors.text };

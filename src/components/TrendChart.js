@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { colors } from "../theme";
 import { formatYm, formatYmLong, formatManwon, formatCount } from "../api";
 
@@ -15,18 +15,41 @@ import { formatYm, formatYmLong, formatManwon, formatCount } from "../api";
  */
 function TrendChart({ items, lineKey, lineLabel, lineColor = colors.accent, barColor = colors.accentBar }) {
   const rows = (items || []).filter((row) => row && row.ym);
+  /*
+    그래프 폭을 **실제 화면 폭으로** 잰다(2026-12-17 사용자 지적: 그래프 글자가 너무 작아 안 보임).
+    종전에는 가로 960 짜리 좌표로 그린 뒤 CSS 로 줄였는데, 왼쪽 패널(약 380px)에서는 통째로
+    0.4배가 되어 11px 글자가 4px 남짓이 됐다. 이제 좌표 1 = 화면 1px 이라 글자가 줄지 않는다.
+  */
+  const boxRef = useRef(null);
+  const [boxWidth, setBoxWidth] = useState(360);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setBoxWidth((prev) => (prev === w ? prev : w));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [rows.length > 0]);
 
   if (rows.length === 0) {
     return <p style={emptyStyle}>표시할 데이터가 없습니다. 지역이나 기간을 바꿔 보세요.</p>;
   }
 
-  // 좌표계 — viewBox 안에서만 계산하고 CSS 로 늘린다(반응형)
-  const width = 960;
-  const height = 300;
-  const padLeft = 64;
-  const padRight = 64;
-  const padTop = 20;
-  const padBottom = 38;
+  // 좌표계 — 화면 폭 그대로(1 = 1px). 높이는 폭에 맞춰 200~300px
+  const width = Math.max(260, boxWidth);
+  const height = Math.round(Math.min(300, Math.max(200, width * 0.5)));
+  const padLeft = 34; // 건수 눈금(두세 자리)
+  const padRight = 70; // 금액 눈금("12억 8,000")
+  const padTop = 14;
+  const padBottom = 30;
   const plotWidth = width - padLeft - padRight;
   const plotHeight = height - padTop - padBottom;
 
@@ -51,11 +74,11 @@ function TrendChart({ items, lineKey, lineLabel, lineColor = colors.accent, barC
     .map((row, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOfLine(row[lineKey]).toFixed(1)}`)
     .join(" ");
 
-  // 눈금 라벨은 겹치지 않을 만큼만 — 개월 수에 따라 간격을 벌린다
-  const tickEvery = Math.max(1, Math.ceil(rows.length / 14));
+  // 눈금 라벨은 겹치지 않을 만큼만 — 라벨 하나에 46px 을 잡고 간격을 벌린다
+  const tickEvery = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor(plotWidth / 46))));
 
   return (
-    <div>
+    <div ref={boxRef}>
       <div style={legendStyle}>
         <span style={legendItemStyle}>
           <span style={{ ...swatchStyle, background: barColor }} /> 거래 건수
@@ -65,7 +88,7 @@ function TrendChart({ items, lineKey, lineLabel, lineColor = colors.accent, barC
         </span>
       </div>
 
-      <svg viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={`월별 ${lineLabel} 추세`}>
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} style={svgStyle} role="img" aria-label={`월별 ${lineLabel} 추세`}>
         {/* 가로 기준선 4개 */}
         {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
           const y = padTop + plotHeight * ratio;
@@ -107,7 +130,7 @@ function TrendChart({ items, lineKey, lineLabel, lineColor = colors.accent, barC
             key={`dot-${row.ym}`}
             cx={xOf(i)}
             cy={yOfLine(row[lineKey])}
-            r={rows.length > 60 ? 1.8 : 3.2}
+            r={rows.length > 60 ? 1.8 : 3}
             fill={colors.surfaceSolid}
             stroke={lineColor}
             strokeWidth="2"
@@ -119,7 +142,7 @@ function TrendChart({ items, lineKey, lineLabel, lineColor = colors.accent, barC
         {/* 가로 축 라벨 */}
         {rows.map((row, i) =>
           i % tickEvery === 0 ? (
-            <text key={`tick-${row.ym}`} x={xOf(i)} y={height - 14} textAnchor="middle" style={axisTextStyle}>
+            <text key={`tick-${row.ym}`} x={xOf(i)} y={height - 10} textAnchor="middle" style={axisTextStyle}>
               {formatYm(row.ym)}
             </text>
           ) : null
@@ -149,7 +172,8 @@ const legendItemStyle = {
 
 const swatchStyle = { display: "inline-block", width: "14px", height: "10px", borderRadius: "2px" };
 
-const axisTextStyle = { fontSize: "11px", fill: colors.textFaint };
+// 눈금 글자 — 좌표가 화면 px 이라 이 크기가 그대로 보인다
+const axisTextStyle = { fontSize: "11.5px", fill: colors.textSoft, fontVariantNumeric: "tabular-nums" };
 
 const axisNoteStyle = { fontSize: "0.75rem", color: colors.textFaint, marginTop: "0.4rem" };
 

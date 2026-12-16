@@ -808,9 +808,17 @@ function App() {
   */
   const [picker, setPicker] = useState(null); // { role: "origin" | "dest" }
   const directRoute = visitRoute && visitRoute.kind === "direct" ? visitRoute : null;
+  /*
+    폰에서 길찾기 카드를 **접어 둘지**(2026-12-17 사용자 요청: 폰에서 차 길찾기 카드가 지도를 가림).
+    펼친 카드는 화면의 절반 가까이를 덮어 길이 위쪽 버튼들 아래 좁은 띠에 눌려 보였다. 두 끝이
+    다 정해지면 접은 채로(시간 · 거리 · 걷기/차 한 줄) 시작하고, 지도도 그만큼만 비켜 맞춘다.
+  */
+  const [directionsCollapsed, setDirectionsCollapsed] = useState(false);
   const applyEnds = useCallback(
     (origin, dest) => {
       const next = buildDirections(origin, dest);
+      // 폰에서 두 끝이 다 정해지면 카드를 접는다 — 한쪽이 비었으면 그 줄을 눌러야 하므로 편다
+      setDirectionsCollapsed(Boolean(isPhone && next && next.origin && next.dest));
       setVisitRoute(next);
       setPage("data");
       // 폰에서는 두 끝이 다 정해지면 패널을 접는다 — 펴 둔 채로는 길이 보이지 않는다
@@ -822,8 +830,10 @@ function App() {
     (role, place) => {
       const origin = role === "origin" ? place : directRoute ? directRoute.origin : null;
       const dest = role === "dest" ? place : directRoute ? directRoute.dest : null;
-      setPicker(null);
       applyEnds(origin, dest);
+      // 둘 다 정해졌으면 창을 닫고, 아니면 비어 있는 쪽 줄로 넘어간다(창 하나에 두 줄이 있다)
+      if (origin && dest) setPicker(null);
+      else setPicker({ role: origin ? "dest" : "origin" });
     },
     [directRoute, applyEnds]
   );
@@ -866,7 +876,7 @@ function App() {
 
   /** 지도 핀을 누르면 왼쪽 패널에 그 단지를 연다(핀 라벨과 같은 값이 패널에서 자세히 보인다). */
   const handleSelectComplexFromMap = useCallback((pin) => {
-    setSelectedComplex({ apt_seq: pin.apt_seq, umd_nm: pin.umd_nm, apt_nm: pin.apt_nm });
+    setSelectedComplex({ apt_seq: pin.apt_seq, umd_nm: pin.umd_nm, apt_nm: pin.apt_nm, lon: pin.lon, lat: pin.lat });
     setTab("complex");
     setPanelOpen(true);
   }, []);
@@ -1041,7 +1051,13 @@ function App() {
               routePadding={
                 isPhone
                   ? /* 왼쪽은 패널 손잡이(24px)보다 넓게 — 30 이면 430px 에서 1번 핀이 손잡이에 반쯤 가렸다 */
-                    [searchRowHeight + 190, 40, Math.round(window.innerHeight * 0.4) + 16, 60]
+                    [
+                      searchRowHeight + 190,
+                      40,
+                      /* 길찾기 카드를 접어 두었으면 그 한 줄(약 120px)만 비킨다 */
+                      directRoute && directionsCollapsed ? 150 : Math.round(window.innerHeight * 0.4) + 16,
+                      60,
+                    ]
                   : /* 카드는 지도 **아래쪽**에 있으므로 아래로 피한다. 왼쪽으로 피하면 태블릿(768px)
                        에서 패널 + 카드 폭이 지도 폭보다 커져 핀이 화면 밖으로 나갔다(실측) */
                     [90, 90, 320, mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone) + 40]
@@ -1094,6 +1110,8 @@ function App() {
                     aptSeq={selectedComplex.apt_seq}
                     umdNm={selectedComplex.umd_nm}
                     aptNm={selectedComplex.apt_nm}
+                    knownLon={selectedComplex.lon}
+                    knownLat={selectedComplex.lat}
                     fromYm={fromYm}
                     toYm={toYm}
                     areaM2={complexAreaM2}
@@ -1215,13 +1233,18 @@ function App() {
               onChangeEnd={(role) => setPicker({ role })}
               onSwap={() => directRoute && applyEnds(directRoute.dest, directRoute.origin)}
               onSelectStop={handleSelectComplexFromSearch}
+              collapsed={isPhone && directionsCollapsed}
+              onToggleCollapsed={isPhone ? () => setDirectionsCollapsed((prev) => !prev) : undefined}
               onClose={() => setVisitRoute(null)}
             />
             {picker && (
               <DirectionsPicker
                 role={picker.role}
-                target={directRoute ? (picker.role === "origin" ? directRoute.dest : directRoute.origin) : null}
-                onPick={(place) => handlePickEnd(picker.role, place)}
+                origin={directRoute ? directRoute.origin : null}
+                dest={directRoute ? directRoute.dest : null}
+                onPick={handlePickEnd}
+                onRoleChange={(nextRole) => setPicker({ role: nextRole })}
+                onSwap={() => directRoute && applyEnds(directRoute.dest, directRoute.origin)}
                 onClose={() => setPicker(null)}
               />
             )}
