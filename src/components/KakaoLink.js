@@ -27,16 +27,30 @@ import { card, checkbox, colors, ghostButton, primaryButton } from "../theme";
  *               실패를 다른 곳(위쪽 빨간 띠)에 띄웠더니 이 화면에서는 보이지 않아, 사용자가
  *               같은 동의 화면만 반복해서 열었다(2026-11-26).
  */
-function KakaoLink({ reloadKey, notice, onChanged }) {
-  const [status, setStatus] = useState(null);
+/*
+  마지막으로 받은 상태(2026-12-17). 내 임장 노트를 다시 열 때 이 칸이 한 박자 늦게 끼어들어
+  아래 목록을 밀었다 — 받아 둔 것을 먼저 그리고 새로 받은 것으로 바꾼다.
+*/
+let lastStatus = null;
+
+function KakaoLink({ reloadKey, notice, onChanged, onSettled }) {
+  const [status, setStatus] = useState(lastStatus);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
 
+  const onSettledRef = React.useRef(onSettled);
+  onSettledRef.current = onSettled;
+
   const load = useCallback(() => {
     fetchKakaoStatus()
-      .then(setStatus)
-      .catch(() => setStatus(null));
+      .then((next) => {
+        lastStatus = next;
+        setStatus(next);
+      })
+      .catch(() => setStatus(null))
+      // 처음 받은 뒤를 알린다 — 내 임장 노트가 이 칸까지 받은 뒤에 한꺼번에 그린다(2026-12-17)
+      .finally(() => onSettledRef.current && onSettledRef.current());
   }, []);
 
   useEffect(load, [load, reloadKey]);

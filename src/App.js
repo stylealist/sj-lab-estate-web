@@ -239,6 +239,19 @@ function App() {
   const [initialLoading, setInitialLoading] = useState(true);
 
   const [page, setPage] = useState("data");
+
+  /*
+    지도가 아닌 화면에서는 **스크롤 막대 자리를 늘 잡아 둔다**(2026-12-17). 내 임장 노트는 받는 동안
+    뼈대(화면보다 짧다)를 그렸다가 목록(화면보다 길다)으로 바뀌는데, 그때 막대가 새로 생기며 문서 폭이
+    줄어 **헤더 메뉴가 옆으로 밀렸다**(흔들림 값 0.1). 지도는 화면을 꽉 채워야 해서 건드리지 않는다.
+  */
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.overflowY = page === "data" ? "" : "scroll";
+    return () => {
+      root.style.overflowY = "";
+    };
+  }, [page]);
   // 왼쪽 패널에서 무엇을 보고 있는지. 지도는 화면 전체이므로 탭이 아니다.
   const [tab, setTab] = useState("complex");
   // 지역은 시도 → 시군구 → 읍면동 3단계로 고른다. 읍면동은 이름(umdNm)으로 가린다.
@@ -359,6 +372,11 @@ function App() {
   // 회원 기능(관심 단지·메모)을 쓸 수 있는 상태인지. 표가 아직 없으면 false 로 오고,
   // 그때는 단지 상세의 관심 단추를 그리지 않는다(눌러도 안 되는 단추를 두지 않는다).
   const [memberReady, setMemberReady] = useState(false);
+  /*
+    회원 상태를 **받았는지**(2026-12-17). `memberReady` 의 첫 값 false 는 "아직 모른다" 와 "쓸 수 없다"
+    를 가르지 못해, 내 임장 노트가 열리자마자 "아직 쓸 수 없습니다" 를 잠깐 띄웠다가 바꿨다.
+  */
+  const [memberStatusKnown, setMemberStatusKnown] = useState(false);
   /*
     목표가 알림을 쓸 수 있는지 — 관심 단지 표에 컬럼을 더해야 켜진다(2026-11-25).
     `memberReady` 와 **따로** 둔다: 표는 있는데 컬럼만 아직 없는 상태가 정상이고, 그때
@@ -499,8 +517,10 @@ function App() {
         setReviewExtraReady(Boolean(info && info.review_extra_ready));
         setReviewAskingReady(Boolean(info && info.review_asking_ready));
         setPlanReady(Boolean(info && info.plan_ready));
+        setMemberStatusKnown(true);
       })
       .catch(() => {
+        setMemberStatusKnown(true);
         setMemberReady(false);
         setTargetReady(false);
         setReviewReady(false);
@@ -1068,6 +1088,7 @@ function App() {
           <MyPage
             propertyType={propertyType}
             memberReady={memberReady}
+            statusKnown={memberStatusKnown}
             targetReady={targetReady}
             reviewReady={reviewReady}
             reviewFileReady={reviewFileReady}

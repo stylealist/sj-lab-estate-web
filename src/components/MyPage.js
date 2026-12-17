@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   clearRecent,
   fetchFavorites,
-  fetchMemberMe,
   fetchNotes,
   fetchPlans,
   fetchReviews,
@@ -19,6 +18,7 @@ import {
 import { card, checkbox, colors, ghostButton, hint, label as labelStyle, primaryButton } from "../theme";
 import ComplexCompare from "./ComplexCompare";
 import KakaoLink from "./KakaoLink";
+import LoadingBar from "./LoadingBar";
 import TargetForm from "./TargetForm";
 import VisitPlans, { todayYmd } from "./VisitPlans";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
@@ -31,6 +31,23 @@ import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
 */
 const COMPARE_MIN = 2;
 const COMPARE_MAX = 4;
+
+/*
+  **마지막으로 받은 목록을 들고 있는다**(2026-12-17 사용자 지적: "정보들이 없다가 나타나 UI 변동성이
+  있어 보이고 로딩도 너무 느려"). 이 화면은 지도와 오갈 때마다 새로 그려져(라우터가 없다) 들어올
+  때마다 빈 화면 → 목록 순으로 바뀌었다. 같은 계정이면 받아 둔 것을 바로 그리고 뒤에서 새로 받는다.
+*/
+let snapshot = null;
+// 카카오 칸을 한 번이라도 받았는지 — 목록보다 먼저 끝날 수 있어 snapshot 과 따로 둔다
+let kakaoSettledOnce = false;
+
+function currentUsername() {
+  try {
+    return (window.SjLabAuth && window.SjLabAuth.getUsername && window.SjLabAuth.getUsername()) || "";
+  } catch (e) {
+    return "";
+  }
+}
 
 /**
  * <b>내 단지</b> — 관심 단지와 메모를 한 화면에 펼쳐 보는 곳(2026-11-25 사용자 요청).
@@ -59,6 +76,8 @@ function formatYmdDot(ymd) {
 function MyPage({
   propertyType,
   memberReady,
+  // 회원 상태를 받았는지 — 받기 전에는 "쓸 수 없습니다" 가 아니라 뼈대를 그린다(2026-12-17)
+  statusKnown = true,
   targetReady,
   reviewReady,
   reviewFileReady,
@@ -72,22 +91,34 @@ function MyPage({
   // 같은 날 동선 보기(2026-12-16). 누르면 지도로 넘어가 그날 동선을 그린다
   onShowRoute,
 }) {
-  const [favorites, setFavorites] = useState([]);
-  const [notes, setNotes] = useState([]);
-  const [recent, setRecent] = useState([]);
-  const [me, setMe] = useState(null);
+  /*
+    이름은 출입증에 이미 있다 — 종전에는 이름 하나를 얻으려고 `/member/me` 를 불렀는데, 그 API 가
+    안에서 관심 단지 목록을 한 번 더 계산해 **같은 무거운 질의가 동시에 두 번** 돌았다.
+  */
+  const username = currentUsername();
+  const cached = snapshot && snapshot.username === username ? snapshot : null;
+  const [favorites, setFavorites] = useState(cached ? cached.favorites : []);
+  const [notes, setNotes] = useState(cached ? cached.notes : []);
+  const [recent, setRecent] = useState(cached ? cached.recent : []);
   const [loading, setLoading] = useState(false);
+  /*
+    **목록과 카카오 칸을 모두 받은 뒤에 한꺼번에 그린다**(2026-12-17). 종전에는 빈 목록으로 먼저
+    그려 "담아 둔 단지가 없습니다" · 숫자 0 이 보였다가 바뀌었고, 카카오 칸이 뒤늦게 끼어들어
+    탭과 목록이 아래로 밀렸다. 그 사이에는 같은 자리에 뼈대(회색 상자)를 둔다.
+  */
+  const [loaded, setLoaded] = useState(Boolean(cached));
+  const [kakaoSettled, setKakaoSettled] = useState(kakaoSettledOnce);
   const [error, setError] = useState("");
   const [sort, setSort] = useState("recent");
   const [onlyNew, setOnlyNew] = useState(false);
   // 임장 기록(2026-12-01 사용자 요청: "마이페이지에도 임장 탭이 있어서 나눠서 볼 수 있으면")
-  const [reviews, setReviews] = useState([]);
+  const [reviews, setReviews] = useState(cached ? cached.reviews : []);
   /*
     갈 예정인 계획 **개수만** 들고 있다(2026-12-15). 목록은 `VisitPlans` 가 스스로 받으므로
     여기서는 요약 숫자와 탭 배지에 쓸 값만 필요하다. 지난 계획은 세지 않는다 — 이 숫자가
     말하려는 것은 "앞으로 갈 곳" 이다.
   */
-  const [planCount, setPlanCount] = useState(0);
+  const [planCount, setPlanCount] = useState(cached ? cached.planCount : 0);
   /*
     **기본 탭은 임장 기록이다**(2026-12-15 사용자 요청). 이 사이트가 하는 일이 가 본 집을
     남기는 것인데, 기본이 관심 단지면 들어온 사람이 그 기능을 못 보고 지나간다.
@@ -97,7 +128,8 @@ function MyPage({
     그래서 관심 단지로 시작해 두고, 쓸 수 있다는 것이 확인되면 **사용자가 아직 탭을 고르기
     전일 때만** 한 번 옮긴다.
   */
-  const [tab, setTab] = useState("favorite");
+  // 상태를 이미 받았으면 처음부터 임장 기록으로 연다 — 관심 단지가 잠깐 보였다가 바뀌지 않게
+  const [tab, setTab] = useState(reviewReady ? "review" : "favorite");
   const tabTouchedRef = useRef(false);
   useEffect(() => {
     if (reviewReady && !tabTouchedRef.current) setTab("review");
@@ -120,24 +152,40 @@ function MyPage({
       fetchFavorites(),
       fetchNotes(),
       fetchRecent(),
-      fetchMemberMe(),
       // 표가 없으면 이 기능만 비운다 — 나머지 목록까지 멈추면 안 된다
       reviewReady ? fetchReviews().catch(() => null) : null,
       planReady
         ? fetchPlans({ status: "PLANNED", from: todayYmd() }).catch(() => null)
         : null,
     ])
-      .then(([fav, note, rec, info, review, plan]) => {
-        setFavorites((fav && fav.items) || []);
-        setNotes((note && note.items) || []);
-        setRecent((rec && rec.items) || []);
-        setMe(info || null);
-        setReviews((review && review.items) || []);
-        setPlanCount(((plan && plan.items) || []).length);
+      .then(([fav, note, rec, review, plan]) => {
+        const next = {
+          username: currentUsername(),
+          favorites: (fav && fav.items) || [],
+          notes: (note && note.items) || [],
+          recent: (rec && rec.items) || [],
+          reviews: (review && review.items) || [],
+          planCount: ((plan && plan.items) || []).length,
+        };
+        snapshot = next;
+        setFavorites(next.favorites);
+        setNotes(next.notes);
+        setRecent(next.recent);
+        setReviews(next.reviews);
+        setPlanCount(next.planCount);
       })
       .catch((e) => setError(e.message || "내 단지를 불러오지 못했습니다."))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setLoading(false);
+        // 실패해도 연다 — 그래야 오류 문구가 보인다
+        setLoaded(true);
+      });
   }, [memberReady, reviewReady, planReady, loggedIn]);
+
+  const handleKakaoSettled = useCallback(() => {
+    kakaoSettledOnce = true;
+    setKakaoSettled(true);
+  }, []);
 
   useEffect(load, [load, reloadKey]);
 
@@ -294,6 +342,15 @@ function MyPage({
       .catch((e) => setError(e.message || "메모를 저장하지 못했습니다."));
   };
 
+  if (!statusKnown) {
+    return (
+      <Shell>
+        <LoadingBar active />
+        <PageSkeleton username={username} />
+      </Shell>
+    );
+  }
+
   if (!memberReady) {
     return (
       <Shell>
@@ -320,13 +377,15 @@ function MyPage({
   const newTotal = favorites.reduce((sum, row) => sum + newCountOf(row), 0);
   const targetTotal = favorites.filter((row) => row.target_amount).length;
   const targetHitTotal = favorites.filter((row) => targetHitOf(row) > 0).length;
+  const ready = loaded && kakaoSettled;
 
   return (
     <Shell>
+      <LoadingBar active={loading || !ready} />
       <section style={topStyle}>
         <div style={profileStyle}>
           <span style={avatarStyle} aria-hidden="true">
-            {(me && me.username ? me.username : "?").slice(0, 1).toUpperCase()}
+            {(username || "?").slice(0, 1).toUpperCase()}
           </span>
           <div style={{ minWidth: 0 }}>
             {/*
@@ -336,12 +395,15 @@ function MyPage({
             */}
             <h1 style={titleStyle}>내 임장 노트</h1>
             <p style={subTitleStyle}>
-              <b style={meNameStyle}>{(me && me.username) || "로그인 계정"}</b> 님이 가 본 단지와
+              <b style={meNameStyle}>{username || "로그인 계정"}</b> 님이 가 본 단지와
               담아 둔 단지 · sj-lab 계정
             </p>
           </div>
         </div>
 
+        {!ready ? (
+          <StatSkeleton count={reviewReady ? 5 : 4} />
+        ) : (
         <div style={statRowStyle}>
           {reviewReady && <Stat label="가 본 단지" value={reviews.length} />}
           {/* 갈 곳이 없으면 칸을 만들지 않는다 — 늘 0 인 숫자는 자리만 먹는다 */}
@@ -361,17 +423,25 @@ function MyPage({
             />
           )}
         </div>
+        )}
       </section>
 
+      {!ready && <BodySkeleton />}
+      {/* 받는 동안에도 붙여 둔다 — 카카오 칸이 제 상태를 받아야 끝을 알 수 있다 */}
+      <div style={ready ? undefined : hiddenStyle}>
       {error && <div style={errorStyle}>{error}</div>}
-      {loading && !me && <div style={hintStyle}>불러오는 중…</div>}
 
       {/*
         카카오톡 알림은 **관심 단지 목록 위**에 둔다. 목록 아래에 두면 단지를 많이 담은 뒤에는
         스크롤을 한참 내려야 보이고, 설정은 목록보다 앞에 오는 것이 자연스럽다.
         쓸 수 없는 상태(키 없음·표 없음)면 KakaoLink 가 스스로 아무것도 그리지 않는다.
       */}
-      <KakaoLink reloadKey={reloadKey} notice={kakaoNotice} onChanged={onChanged} />
+      <KakaoLink
+        reloadKey={reloadKey}
+        notice={kakaoNotice}
+        onChanged={onChanged}
+        onSettled={handleKakaoSettled}
+      />
 
       {/*
         **탭으로 나눠 본다**(2026-12-01 사용자 요청). 종전에는 관심 · 메모만 · 최근 본 단지가
@@ -620,11 +690,78 @@ function MyPage({
           onClose={() => setComparing(false)}
         />
       )}
+      </div>
     </Shell>
   );
 }
 
 export default MyPage;
+
+/*
+  받는 동안 그리는 뼈대(2026-12-17). **다 받은 뒤의 화면과 같은 자리 · 같은 크기**로 둔다 —
+  머리 카드 · 탭 줄 · 카드 격자. 크기가 다르면 뼈대가 사라질 때 또 한 번 흔들린다.
+*/
+function PageSkeleton({ username }) {
+  return (
+    <>
+      <section style={topStyle}>
+        <div style={profileStyle}>
+          <span style={avatarStyle} aria-hidden="true">
+            {(username || "?").slice(0, 1).toUpperCase()}
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <h1 style={titleStyle}>내 임장 노트</h1>
+            <p style={subTitleStyle}>
+              <b style={meNameStyle}>{username || "로그인 계정"}</b> 님이 가 본 단지와 담아 둔 단지 · sj-lab 계정
+            </p>
+          </div>
+        </div>
+        <StatSkeleton count={5} />
+      </section>
+      <BodySkeleton />
+    </>
+  );
+}
+
+function StatSkeleton({ count }) {
+  return (
+    <div style={statRowStyle} aria-hidden="true">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} style={statStyle}>
+          <span style={{ ...skeletonBarStyle, width: "2.2rem", height: "1.15rem" }} />
+          <span style={{ ...skeletonBarStyle, width: "3.6rem", height: "0.7rem" }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function BodySkeleton() {
+  return (
+    <div aria-busy="true" aria-label="내 임장 노트를 불러오는 중">
+      <div style={tabRowStyle} aria-hidden="true">
+        {["5.2rem", "5.2rem", "5.2rem", "4.2rem"].map((w, i) => (
+          <span key={i} style={{ ...tabStyle, width: w, height: "2rem", boxSizing: "border-box" }} />
+        ))}
+      </div>
+      <section style={sectionStyle} aria-hidden="true">
+        <div style={sectionHeadStyle}>
+          <span style={{ ...skeletonBarStyle, width: "7rem", height: "1.1rem" }} />
+        </div>
+        <div style={gridStyle}>
+          {[0, 1, 2].map((i) => (
+            <div key={i} style={skeletonCardStyle}>
+              <span style={{ ...skeletonBarStyle, width: "55%", height: "1rem" }} />
+              <span style={{ ...skeletonBarStyle, width: "35%", height: "0.75rem" }} />
+              <span style={{ ...skeletonBarStyle, width: "80%", height: "0.75rem", marginTop: "0.6rem" }} />
+              <span style={{ ...skeletonBarStyle, width: "70%", height: "0.75rem" }} />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
 
 /**
  * 임장 기록 카드. <b>평균 → 항목별 별 → 다녀온 날 → 한 줄평 → 첨부 개수</b> 순으로 적는다.
@@ -1501,6 +1638,18 @@ const tabCountStyle = { fontSize: "0.74rem", fontVariantNumeric: "tabular-nums",
 
 /** 탭에서 빠진 섹션은 감춘다(지우지 않는다 — 돌아올 때 다시 그리지 않도록). */
 const hiddenStyle = { display: "none" };
+
+// 뼈대 — 글자 자리의 옅은 막대와 카드 틀(2026-12-17)
+const skeletonBarStyle = { display: "block", borderRadius: "6px", background: colors.raisedHover };
+const skeletonCardStyle = {
+  ...card,
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.45rem",
+  minHeight: "168px",
+  padding: "1rem 1.05rem",
+  boxSizing: "border-box",
+};
 
 const reviewCardStyle = {
   display: "flex",
