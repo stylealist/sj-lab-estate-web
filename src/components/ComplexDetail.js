@@ -256,7 +256,12 @@ function ComplexDetail({
 
   // ── 기간 줄(2026-12-17) ──
   const monthSelectOptions = useMemo(
-    () => (monthOptions || []).map((ym) => ({ value: String(ym), label: formatYmLong(ym) })),
+    // 짧게 "2026.01" 로 적는다 — 이름 칸 · 전체 버튼과 한 줄에 서야 해서 "2026년 1월" 은 폰에서 잘렸다
+    () =>
+      (monthOptions || []).map((ym) => {
+        const text = String(ym);
+        return { value: text, label: text.length === 6 ? `${text.slice(0, 4)}.${text.slice(4, 6)}` : text };
+      }),
     [monthOptions]
   );
   const canPickPeriod = monthSelectOptions.length > 0 && Boolean(onChangeFromYm) && Boolean(onChangeToYm);
@@ -597,32 +602,6 @@ function ComplexDetail({
         </div>
       ) : (
         <div style={bodyStyle}>
-          {/* 평형 — 전용면적 기준임을 함께 적는다 */}
-          {areas.length > 0 && (
-            <div style={chipRowStyle}>
-              {areas.map((area) => (
-                <button
-                  key={area.pyeong}
-                  type="button"
-                  style={area.pyeong === pyeong ? chipActiveStyle : chipStyle}
-                  onClick={() => setPyeong(area.pyeong)}
-                  title={`전용 ${Math.round(area.area_min)}~${Math.round(area.area_max)}㎡ · ${
-                    tradeMissing ? "전월세" : "거래"
-                  } ${formatCount(tradeMissing ? area.rent_count : area.deal_count)}건`}
-                >
-                  {area.pyeong}평
-                </button>
-              ))}
-              <button
-                type="button"
-                style={pyeong === null ? chipActiveStyle : chipStyle}
-                onClick={() => setPyeong(null)}
-              >
-                전체 평형
-              </button>
-            </div>
-          )}
-
           {/* 매매 거래가 아예 없는 단지(단지 표 44,616개 중 3,053개)는 그 사실을 먼저 알린다 —
               매매 탭이 비어 있으면 "조회가 안 된다"로 읽힌다. 2026-11-17 전국 검색에서 발견. */}
           {tradeMissing && (
@@ -631,64 +610,109 @@ function ComplexDetail({
             </p>
           )}
 
-          <div style={modeRowStyle}>
-            <div style={{ display: "flex", gap: "0.25rem" }}>
-              {[
-                ["trade", "매매"],
-                ["rent", "전월세"],
-              ].map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  style={mode === key ? modeActiveStyle : modeStyle}
-                  onClick={() => setMode(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/*
-            **기간 줄**(2026-12-17). 종전에는 "고른 기간 ▾ / 전체 기간 ▾" 단추 하나라 그 기간이 언제인지
-            보이지 않았고, 기간을 바꾸려면 단지를 닫고 지역 패널로 가야 했다. 이제 시작 · 끝 달을 여기서
-            고르고, "전체" 를 켜면 **이 단지 기록이 실제로 언제부터 언제까지인지**를 적는다.
+            **보기 조건 상자**(2026-12-17 사용자 요청: "평수, 매매 전월세, 기간이 나눠져 있는 느낌이 아니라
+            합쳐져 있는 느낌이야 — 확실하게 다른 기능이라는 걸 알 수 있도록"). 종전에는 칩 · 탭 · 기간이
+            여백만 두고 이어져 한 덩어리로 읽혔다. 이제 한 상자 안에서 **줄마다 왼쪽에 이름(평형 · 거래 ·
+            기간)을 달고 줄 사이를 선으로 나눈다.** 모양도 일부러 다르게 둔다 — 평형은 여럿 중 고르는
+            둥근 칩, 거래 종류는 둘 중 하나인 붙은 스위치, 기간은 달 고르기 + 전체 버튼이다.
           */}
-          <div style={periodRowStyle}>
-            <span style={periodLabelStyle}>기간</span>
-            {wholePeriod || !canPickPeriod ? (
-              <span style={periodWholeStyle} title="이 단지의 거래 기록 전체입니다">
-                {wholePeriod ? wholeRangeText : periodText}
-              </span>
-            ) : (
-              <span style={periodPickStyle}>
-                <Dropdown
-                  options={monthSelectOptions}
-                  value={String(fromYm)}
-                  onChange={pickFromYm}
-                  ariaLabel="시작 월"
-                  style={periodSelectStyle}
-                />
-                <span style={periodTildeStyle}>~</span>
-                <Dropdown
-                  options={monthSelectOptions}
-                  value={String(toYm)}
-                  onChange={pickToYm}
-                  ariaLabel="끝 월"
-                  style={periodSelectStyle}
-                />
-              </span>
+          <section style={filterCardStyle} aria-label="보기 조건">
+            {areas.length > 0 && (
+              <div style={filterRowStyle}>
+                <span style={filterLabelStyle}>평형</span>
+                <div style={chipRowStyle} role="group" aria-label="평형">
+                  {areas.map((area) => (
+                    <button
+                      key={area.pyeong}
+                      type="button"
+                      style={area.pyeong === pyeong ? chipActiveStyle : chipStyle}
+                      onClick={() => setPyeong(area.pyeong)}
+                      aria-pressed={area.pyeong === pyeong}
+                      title={`전용 ${Math.round(area.area_min)}~${Math.round(area.area_max)}㎡ · ${
+                        tradeMissing ? "전월세" : "거래"
+                      } ${formatCount(tradeMissing ? area.rent_count : area.deal_count)}건`}
+                    >
+                      {area.pyeong}평
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    style={pyeong === null ? chipActiveStyle : chipStyle}
+                    onClick={() => setPyeong(null)}
+                    aria-pressed={pyeong === null}
+                  >
+                    전체
+                  </button>
+                </div>
+              </div>
             )}
-            <button
-              type="button"
-              style={wholePeriod ? periodWholeOnStyle : periodStyle}
-              onClick={() => setWholePeriod((prev) => !prev)}
-              aria-pressed={wholePeriod}
-              title={wholePeriod ? "고른 기간으로 돌아갑니다" : "이 단지 거래 기록 전체를 봅니다"}
-            >
-              전체
-            </button>
-          </div>
+
+            <div style={areas.length > 0 ? filterRowDividedStyle : filterRowStyle}>
+              <span style={filterLabelStyle}>거래</span>
+              <div style={segmentStyle} role="group" aria-label="거래 종류">
+                {[
+                  ["trade", "매매"],
+                  ["rent", "전월세"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    style={mode === key ? segmentOnStyle : segmentOffStyle}
+                    onClick={() => setMode(key)}
+                    aria-pressed={mode === key}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/*
+              **기간 줄**(2026-12-17). 종전에는 "고른 기간 ▾ / 전체 기간 ▾" 단추 하나라 그 기간이 언제인지
+              보이지 않았고, 기간을 바꾸려면 단지를 닫고 지역 패널로 가야 했다. 이제 시작 · 끝 달을 여기서
+              고르고, "전체" 를 켜면 **이 단지 기록이 실제로 언제부터 언제까지인지**를 적는다.
+            */}
+            <div style={filterRowDividedStyle}>
+              <span style={filterLabelStyle}>기간</span>
+              <div style={periodRowStyle}>
+                {wholePeriod || !canPickPeriod ? (
+                  <span style={periodWholeStyle} title="이 단지의 거래 기록 전체입니다">
+                    {wholePeriod ? wholeRangeText : periodText}
+                  </span>
+                ) : (
+                  <span style={periodPickStyle}>
+                    <Dropdown
+                      options={monthSelectOptions}
+                      value={String(fromYm)}
+                      onChange={pickFromYm}
+                      ariaLabel="시작 월"
+                      style={periodSelectStyle}
+                      tone="dark"
+                    />
+                    <span style={periodTildeStyle}>~</span>
+                    <Dropdown
+                      options={monthSelectOptions}
+                      value={String(toYm)}
+                      onChange={pickToYm}
+                      ariaLabel="끝 월"
+                      style={periodSelectStyle}
+                      tone="dark"
+                    />
+                  </span>
+                )}
+                <button
+                  type="button"
+                  style={wholePeriod ? periodWholeOnStyle : periodStyle}
+                  onClick={() => setWholePeriod((prev) => !prev)}
+                  aria-pressed={wholePeriod}
+                  title={wholePeriod ? "고른 기간으로 돌아갑니다" : "이 단지 거래 기록 전체를 봅니다"}
+                >
+                  전체
+                </button>
+              </div>
+            </div>
+          </section>
 
           <div style={headlineStyle}>
             <span style={headlineLabelStyle}>
@@ -1068,7 +1092,7 @@ const bodyStyle = {
   overflowY: "auto",
 };
 
-const chipRowStyle = { display: "flex", flexWrap: "wrap", gap: "0.35rem" };
+const chipRowStyle = { flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", gap: "0.35rem" };
 
 // 칩이 작아 누르기도 읽기도 어려웠다(2026-10-28 가독성 지적) — 글씨와 여백을 올렸다
 const chipStyle = {
@@ -1085,25 +1109,53 @@ const chipStyle = {
 
 const chipActiveStyle = { ...chipStyle, background: colors.accentSoft, border: "1px solid #2563eb", color: colors.accent, fontWeight: 600 };
 
-const modeRowStyle = {
+/*
+  보기 조건 상자(2026-12-17). 줄마다 왼쪽에 이름을 달고 줄 사이를 선으로 나눈다 — 세 가지가
+  서로 다른 기능이라는 것이 모양으로 보이게 한다. 이름 칸 폭을 같게 두어 오른쪽 조작부가 한 줄에 선다.
+*/
+const filterCardStyle = {
+  marginTop: "0.1rem",
+  border: `1px solid ${colors.line}`,
+  borderRadius: "12px",
+  background: colors.raised,
+  padding: "0 0.75rem",
+};
+const filterRowStyle = {
   display: "flex",
   alignItems: "center",
-  justifyContent: "space-between",
-  gap: "0.4rem",
-  marginTop: "0.6rem",
+  gap: "0.6rem",
+  padding: "0.6rem 0",
+  minWidth: 0,
+};
+const filterRowDividedStyle = { ...filterRowStyle, borderTop: `1px solid ${colors.line}` };
+const filterLabelStyle = {
+  flex: "0 0 2.4rem",
+  fontSize: "0.76rem",
+  fontWeight: 700,
+  letterSpacing: "0.02em",
+  color: colors.textFaint,
 };
 
-const modeStyle = {
+// 거래 종류 — 둘 중 하나라 **붙은 스위치**로 둔다(평형 칩과 모양이 달라야 다른 기능으로 읽힌다)
+const segmentStyle = {
+  display: "inline-flex",
+  padding: "3px",
+  gap: "2px",
+  borderRadius: "10px",
   border: `1px solid ${colors.line}`,
-  borderRadius: "8px",
-  padding: "0.35rem 0.9rem",
-  fontSize: "0.875rem",
-  background: colors.raised,
+  background: colors.surfaceSolid,
+};
+const segmentOffStyle = {
+  border: "none",
+  borderRadius: "7px",
+  padding: "0.32rem 1.1rem",
+  fontSize: "0.86rem",
+  fontFamily: "inherit",
+  background: "transparent",
   color: colors.textSoft,
   cursor: "pointer",
 };
-
-const modeActiveStyle = { ...modeStyle, background: colors.accentSolid, border: `1px solid ${colors.accentSolid}`, color: "#ffffff", fontWeight: 600 };
+const segmentOnStyle = { ...segmentOffStyle, background: colors.accentSolid, color: "#ffffff", fontWeight: 700 };
 
 const periodStyle = {
   flexShrink: 0,
@@ -1124,10 +1176,10 @@ const periodWholeOnStyle = {
   fontWeight: 600,
 };
 // 기간 줄 — "기간" 이름 · 시작 ~ 끝(또는 전체 기간 글) · 전체 단추
-const periodRowStyle = { marginTop: "0.55rem", display: "flex", alignItems: "center", gap: "0.45rem", minWidth: 0 };
-const periodLabelStyle = { flexShrink: 0, fontSize: "0.78rem", color: colors.textFaint };
+const periodRowStyle = { flex: 1, display: "flex", alignItems: "center", gap: "0.45rem", minWidth: 0 };
 const periodPickStyle = { flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: "0.3rem" };
-const periodSelectStyle = { flex: "1 1 0", minWidth: 0 };
+// 폰(360px)에서도 "2026.01" 이 잘리지 않게 안쪽 여백을 줄인다(Dropdown 은 이 값을 버튼에 입힌다)
+const periodSelectStyle = { flex: "1 1 0", minWidth: 0, padding: "5px 8px", gap: "4px" };
 const periodTildeStyle = { color: colors.textFaint, fontSize: "0.8rem" };
 const periodWholeStyle = {
   flex: 1,
