@@ -1740,11 +1740,18 @@ function EstateMap({
                 item.id === "satellite"
                   ? "위성 영상 + 지명·경계(하이브리드)"
                   : item.id === "terrain"
-                    ? "등고선·음영 지형도(OpenTopoMap)"
+                    ? "일반 지도 + 음영 기복(Esri)"
                     : "일반 지도"
               }
             >
-              <img src={item.thumb} alt="" style={baseThumbStyle} loading="lazy" draggable={false} />
+              {item.thumbShade ? (
+                <span style={baseThumbStackStyle}>
+                  <img src={item.thumb} alt="" style={baseThumbStyle} loading="lazy" draggable={false} />
+                  <img src={item.thumbShade} alt="" style={baseThumbShadeStyle} loading="lazy" draggable={false} />
+                </span>
+              ) : (
+                <img src={item.thumb} alt="" style={baseThumbStyle} loading="lazy" draggable={false} />
+              )}
               <span style={on ? baseLabelOnStyle : baseLabelStyle}>{item.label}</span>
             </button>
           );
@@ -2253,9 +2260,9 @@ const NOTE_PEEK_WIDTH = 236;
  * 이 저장소는 이미지 파일을 들이지 않는 구성이다.
  *
  * <p><b>지형은 VWorld 가 주지 않는다.</b> `2d/terrain` 은 404 이고 2D 서비스에는 Base · Satellite ·
- * Hybrid · midnight 뿐이다(2026-11-25 직접 확인). 그래서 지형만 <b>Esri World_Topo_Map</b> 을 쓴다
- * (2026-11-27 교체 — 그 전 OpenTopoMap 은 타일 대신 HTML 을 돌려주게 됐다).
- * <b>국내 서버가 아니라 조금 느리다</b> — 기본값으로 두지 말 것.
+ * Hybrid · midnight 뿐이다(2026-11-25 직접 확인). 그래서 지형은 <b>VWorld 일반 지도 위에 Esri 음영
+ * 기복도(World_Hillshade)를 곱하기로 겹친 것</b>이다(2026-12-17). 아래 `terrain` 레이어 설명 참고.
+ * <b>음영은 국외 서버라 조금 느리다</b> — 기본값으로 두지 말 것.
  *
  * <p>위성은 <b>하이브리드(지명·경계)를 함께 켠다</b> — 위성만 보면 어디가 어디인지 알 수 없다.
  */
@@ -2273,8 +2280,10 @@ const BASE_MAPS = [
   {
     id: "terrain",
     label: "지형",
-    thumb:
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/12/1586/3492",
+    // 미리보기도 지도와 같게 일반 지도 위에 음영을 곱해 겹친다(`thumbShade`)
+    thumb: "https://xdworld.vworld.kr/2d/Base/service/12/3492/1586.png",
+    thumbShade:
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/12/1586/3492",
   },
 ];
 
@@ -2306,33 +2315,50 @@ function buildBaseLayers() {
       }),
     }),
     /*
-      지형 — **OpenTopoMap 에서 Esri 로 바꿨다**(2026-11-27).
+      지형 — **일반 지도 위에 음영 기복도를 곱해 겹친다**(2026-12-17 사용자 지적: "어느 정도 줌인하면
+      Map data not yet available 로 나오고 타일이 안 뜬다").
 
-      `tile.opentopomap.org` 가 타일 대신 **HTML 한 장**("Human verification")을 돌려주기
-      시작했다. HTTP 는 200 이고 `Content-Type` 도 `image/jpeg` 라 상태만 봐서는 멀쩡해
-      보이는데, 실제 바이트는 `<!DOCTYPE html>` 이라 그림이 뜨지 않는다 — **타일을 확인할
-      때는 상태 코드가 아니라 앞 4바이트(PNG 89504E47 · JPEG FFD8FF)를 볼 것.**
+      그 전에는 Esri `World_Topo_Map` 을 통째로 썼는데 **한국은 13배율까지만 자료가 있다**
+      (2026-12-17 서울 · 부산 · 제주 · 대전 · 강원에서 배율별로 받아 확인 — 14배율부터 다섯 곳 모두
+      같은 2KB "자료 없음" 그림). 아파트 핀은 그보다 훨씬 당겨야 보이므로 13배율 그림을 늘려 쓰면
+      16배 넘게 확대돼 뭉개진다. 그 전의 OpenTopoMap 은 타일 대신 HTML("Human verification")을 준다.
 
-      Esri 의 `World_Topo_Map` 은 음영 기복에 지명·도로가 함께 있어 지형도로 읽힌다.
-      **주소 순서가 `{z}/{y}/{x}` 로 다르다**(x·y 가 바뀌어 있다 — 바꾸면 엉뚱한 곳이 뜬다).
-      최대 배율도 19 라 종전(17)처럼 늘려 쓰지 않아도 된다.
+      그래서 **바탕은 VWorld 일반 지도**(19배율까지 지명 · 도로 선명)이고, 그 위에 **Esri
+      `Elevation/World_Hillshade`** 를 얹는다. 음영은 한국도 **16배율까지 실제 자료**가 있고 그 위로는
+      `maxZoom: 16` 이라 OpenLayers 가 16배율 그림을 늘려 쓴다(음영은 늘려도 거의 티가 안 난다).
+      **`maxZoom` 을 19 로 올리지 말 것** — 17배율부터 "자료 없음" 그림이 다시 깔린다.
+      - 평지는 거의 흰색이라 **곱하기(multiply)** 로 겹치면 평지는 그대로, 산만 그늘이 진다.
+        레이어가 한 캔버스를 같이 쓰므로 그릴 때만 합성 방식을 바꾸고 끝나면 되돌린다(OpenLayers
+        "layer blending" 예제와 같은 방식). 되돌리지 않으면 위의 경계 · 핀까지 곱하기로 그려진다.
+      - **주소 순서가 `{z}/{y}/{x}`** 다(VWorld 와 x · y 가 바뀌어 있다).
+      - 타일을 확인할 때는 상태 코드가 아니라 **내용**을 볼 것 — 자료가 없는 곳도 200 + 그림이다.
     */
-    terrain: new TileLayer({
-      source: new XYZ({
-        url:
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-        crossOrigin: "anonymous",
-        attributions: "Esri · HERE · Garmin · FAO · NOAA · USGS",
-        maxZoom: 19,
-      }),
-    }),
+    terrain: (() => {
+      const layer = new TileLayer({
+        source: new XYZ({
+          url:
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",
+          crossOrigin: "anonymous",
+          attributions: "Esri · USGS · NOAA",
+          maxZoom: 16,
+        }),
+      });
+      layer.on("prerender", (event) => {
+        if (event.context) event.context.globalCompositeOperation = "multiply";
+      });
+      layer.on("postrender", (event) => {
+        if (event.context) event.context.globalCompositeOperation = "source-over";
+      });
+      return layer;
+    })(),
   };
 }
 
 /** 고른 배경지도만 켠다. 위성이면 하이브리드를 함께 켠다. */
 function applyBaseMap(layers, id) {
   if (!layers) return;
-  layers.common.setVisible(id === "common");
+  // 지형도 바탕은 일반 지도다 — 음영(terrain)만 그 위에 곱해 겹친다
+  layers.common.setVisible(id === "common" || id === "terrain");
   layers.satellite.setVisible(id === "satellite");
   layers.hybrid.setVisible(id === "satellite");
   layers.terrain.setVisible(id === "terrain");
@@ -3060,6 +3086,16 @@ const baseThumbStyle = {
   display: "block",
   // 타일을 못 받아도 칸이 무너지지 않게 바탕을 깔아 둔다
   background: colors.raised,
+};
+
+// 지형 미리보기 — 일반 지도 위에 음영을 곱해 겹친다(지도와 같은 모양)
+const baseThumbStackStyle = { position: "relative", display: "block", width: "42px", height: "42px" };
+const baseThumbShadeStyle = {
+  ...baseThumbStyle,
+  position: "absolute",
+  inset: 0,
+  background: "transparent",
+  mixBlendMode: "multiply",
 };
 
 const baseLabelStyle = { fontSize: "0.68rem", color: colors.textFaint, lineHeight: 1.2 };
