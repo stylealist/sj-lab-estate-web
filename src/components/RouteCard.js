@@ -3,10 +3,10 @@ import { colors } from "../theme";
 import { formatDistance, formatDuration, ROUTE_ORDER_TEXT } from "../visitRoute";
 import { formatPlanDate } from "./VisitPlans";
 
+// 차 · 걷기 순서, 직선 버튼은 없앴다(2026-12-17 사용자 요청 — 길찾기 카드와 같은 순서)
 const MODES = [
-  { id: "walk", icon: "🚶", label: "걷기" },
   { id: "car", icon: "🚗", label: "차" },
-  { id: "line", icon: "📏", label: "직선" },
+  { id: "walk", icon: "🚶", label: "걷기" },
 ];
 const MODE_VERB = { walk: "걸어서", car: "차로" };
 

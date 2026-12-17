@@ -37,6 +37,7 @@ import { buildRoute, distanceM } from "./visitRoute";
 import DirectionsPicker from "./components/DirectionsPicker";
 import DirectionsCard from "./components/DirectionsCard";
 import useRoadRoute from "./useRoadRoute";
+import useTransitRoute from "./transitRoute";
 import MyPage from "./components/MyPage";
 import MinePopover from "./components/MinePopover";
 import { colors } from "./theme";
@@ -273,8 +274,23 @@ function App() {
     없으면 지금처럼 직선만 보인다. 고른 방법은 다른 날 동선을 열어도 그대로 둔다.
   */
   const [roadReady, setRoadReady] = useState(false);
-  const [routeMode, setRouteMode] = useState("walk");
-  const roadRoute = useRoadRoute(visitRoute, roadReady ? routeMode : "line");
+  // 첫 이동 방법은 대중교통(2026-12-17 사용자 요청: "대중교통, 차, 걷기순"). 동선 카드에는
+  // 대중교통이 없어 걷기로 본다(roadMode).
+  const [routeMode, setRouteMode] = useState("transit");
+  /*
+    대중교통(2026-12-17)은 **길찾기(출발 → 도착)에만** 있다. 임장 동선(여러 단지)에서 대중교통을
+    고른 채 동선을 열면 걷기로 본다. 대중교통 버튼은 키가 없어도 늘 보인다 — 그때는 카카오맵 ·
+    네이버지도로 넘기는 버튼만 쓴다(`transitReady` 는 우리 지도에 그릴 수 있는지다).
+  */
+  const [transitReady, setTransitReady] = useState(false);
+  const isDirect = Boolean(visitRoute && visitRoute.kind === "direct");
+  const transitActive = Boolean(isDirect && routeMode === "transit" && visitRoute.origin && visitRoute.dest);
+  const roadMode = !roadReady ? "line" : routeMode === "transit" ? (isDirect ? "line" : "walk") : routeMode;
+  const roadRoute = useRoadRoute(visitRoute, roadMode);
+  const transitRoute = useTransitRoute(visitRoute, transitActive && transitReady);
+  // 대중교통 경로 여러 개 중 고른 것 — 길찾기를 새로 열면(`at`) 첫 번째로 돌아간다
+  const [transitPick, setTransitPick] = useState({ at: null, index: 0 });
+  const transitIndex = visitRoute && transitPick.at === visitRoute.at ? transitPick.index : 0;
   /*
     지도에 넘길 길. **새 길을 받는 동안 직선으로 돌아가지 않게** 한다(2026-12-16 사용자 지적:
     "걷기, 차로 바꿀 때 직선이 잠깐 나왔다가 사라진다"). 같은 동선에서 받아 둔 길이 있으면 새
@@ -291,6 +307,23 @@ function App() {
   } else if (roadRoute.status === "loading") {
     const last = lastRoadRef.current;
     mapRoad = last && visitRoute && last.at === visitRoute.at ? last.data : { pending: true, legs: [] };
+  }
+  /*
+    대중교통을 고르면 지도에 그 경로(걷는 구간 + 버스 · 지하철 구간)를 그린다. 같은 경로면 같은
+    물건을 넘긴다(useMemo) — 매번 새로 만들면 지도가 그릴 때마다 선을 지우고 다시 그린다.
+    못 받았으면(키 없음 · 결과 없음 · 한도) 직선으로 둔다.
+  */
+  const transitPaths =
+    transitRoute.status === "ok" && transitRoute.data && transitRoute.data.ok ? transitRoute.data.paths || [] : [];
+  const transitPath = transitPaths[transitIndex] || transitPaths[0] || null;
+  const transitMapRoad = useMemo(
+    () => (transitPath ? { transit: transitPath, legs: [] } : null),
+    [transitPath]
+  );
+  if (transitActive) {
+    if (transitMapRoad) mapRoad = transitMapRoad;
+    else if (transitReady && transitRoute.status === "loading") mapRoad = { pending: true, legs: [] };
+    else mapRoad = null;
   }
   // 단지 핀 준비 상태(좌표 수집 진행률). 지도가 알려 준다.
   const [pinInfo, setPinInfo] = useState(null);
@@ -435,7 +468,10 @@ function App() {
 
   useEffect(() => {
     fetchRouteStatus()
-      .then((info) => setRoadReady(Boolean(info && info.ready)))
+      .then((info) => {
+        setRoadReady(Boolean(info && info.ready));
+        setTransitReady(Boolean(info && info.transit_ready));
+      })
       .catch(() => setRoadReady(false));
   }, []);
 
@@ -837,6 +873,21 @@ function App() {
     },
     [directRoute, applyEnds]
   );
+  /*
+    지도 오른쪽 클릭(폰은 길게 누르기)으로 고를 때는 고르기 창을 띄우지 않는다(2026-12-17 사용자
+    요청: "우클릭 출발, 도착을 눌렀을 때는 팝업이 뜨지 않았으면"). 지도에서 고르는 사람은 다른 끝도
+    지도에서 고르려는 것이라 창이 지도를 가린다. 비어 있는 쪽은 카드에 빈 줄로 남고, 그 줄을 누르거나
+    지도를 다시 오른쪽 클릭해 정한다. 이미 떠 있던 창도 닫는다.
+  */
+  const handleMapPickEnd = useCallback(
+    (role, place) => {
+      const origin = role === "origin" ? place : directRoute ? directRoute.origin : null;
+      const dest = role === "dest" ? place : directRoute ? directRoute.dest : null;
+      applyEnds(origin, dest);
+      setPicker(null);
+    },
+    [directRoute, applyEnds]
+  );
   /* 단지 상세의 🧭 — 그 단지를 도착으로 두고, 출발이 아직 없으면 고르는 창을 연다 */
   const handleDirections = useCallback(
     (complex) => {
@@ -1040,7 +1091,7 @@ function App() {
               memberMarks={memberMarks}
               visitRoute={visitRoute}
               mapPickReady={roadReady && isLoggedIn()}
-              onMapPick={({ role, place }) => handlePickEnd(role, place)}
+              onMapPick={({ role, place }) => handleMapPickEnd(role, place)}
               routeRoad={mapRoad}
               /*
                 동선을 화면에 맞출 때 비울 가장자리. 큰 화면은 왼쪽에 패널 + 카드(320px)가 있다.
@@ -1215,7 +1266,7 @@ function App() {
               left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
               isPhone={isPhone}
               roadReady={roadReady}
-              mode={roadReady ? routeMode : "line"}
+              mode={roadMode}
               road={roadRoute}
               onModeChange={setRouteMode}
               onSelectStop={handleSelectComplexFromSearch}
@@ -1227,8 +1278,12 @@ function App() {
               left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
               isPhone={isPhone}
               roadReady={roadReady}
-              mode={roadReady ? routeMode : "line"}
+              mode={routeMode === "transit" ? "transit" : roadReady ? routeMode : "line"}
               road={roadRoute}
+              transitReady={transitReady}
+              transit={transitRoute}
+              transitIndex={transitIndex}
+              onTransitPick={(index) => visitRoute && setTransitPick({ at: visitRoute.at, index })}
               onModeChange={setRouteMode}
               onChangeEnd={(role) => setPicker({ role })}
               onSwap={() => directRoute && applyEnds(directRoute.dest, directRoute.origin)}

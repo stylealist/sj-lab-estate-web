@@ -27,6 +27,7 @@ import {
 import { pinMatchesFilter } from "./PinFilter";
 import { FACILITY_KINDS } from "./FacilityLayers";
 import FacilityStream from "./FacilityStream";
+import { RIDE_COLORS } from "./DirectionsCard";
 import RouteEndIcon, {
   ROUTE_MARKER_ANCHOR,
   ROUTE_MARKER_SIZE,
@@ -1267,7 +1268,45 @@ function EstateMap({
     const roadFeatures = [];
     // 길을 받는 중이고 앞서 받은 길도 없으면 선을 그리지 않는다(직선이 잠깐 비쳤다 사라지지 않게)
     const pending = Boolean(routeRoad && routeRoad.pending);
-    for (let i = 1; i < coords.length && !pending; i += 1) {
+    /*
+      대중교통(2026-12-17). 출발 → 첫 승차 · 하차 → 다음 승차 · 마지막 하차 → 도착은 걷는
+      구간(점선), 탄 구간은 버스(초록) · 지하철(파랑) 실선이다. 탄 구간은 서버가 붙인
+      모양(shape: 지하철 선로 · 버스 노선 길)을 따라 그리고, 없으면 타는 곳과 내리는 곳을 곧게 잇는다.
+      타고 내리는 곳에는 동그라미와 이름을 붙인다.
+    */
+    const transitRides =
+      routeRoad && routeRoad.transit && Array.isArray(routeRoad.transit.rides) ? routeRoad.transit.rides : null;
+    if (transitRides && transitRides.length > 0 && coords.length >= 2) {
+      const at = (lon, lat) => fromLonLat([Number(lon), Number(lat)]);
+      let prev = coords[0];
+      transitRides.forEach((ride) => {
+        const board = at(ride.from_lon, ride.from_lat);
+        const alight = at(ride.to_lon, ride.to_lat);
+        const walk = new Feature(new LineString([prev, board]));
+        walk.set("route_walk", true);
+        roadFeatures.push(walk);
+        // 서버가 실제 모양(지하철 선로 · 버스 노선 길)을 주면 그것을 따라 그린다(2026-12-17)
+        const shape =
+          Array.isArray(ride.shape) && ride.shape.length >= 2 ? ride.shape.map((p) => at(p[0], p[1])) : [board, alight];
+        const line = new Feature(new LineString(shape));
+        line.set("route_ride", ride.kind === "subway" ? "subway" : "bus");
+        roadFeatures.push(line);
+        [
+          [board, ride.from_name],
+          [alight, ride.to_name],
+        ].forEach(([coord, name]) => {
+          const station = new Feature(new Point(coord));
+          station.set("route_station", ride.kind === "subway" ? "subway" : "bus");
+          station.set("station_name", name || "");
+          features.push(station);
+        });
+        prev = alight;
+      });
+      const lastWalk = new Feature(new LineString([prev, coords[coords.length - 1]]));
+      lastWalk.set("route_walk", true);
+      roadFeatures.push(lastWalk);
+    }
+    for (let i = 1; i < coords.length && !pending && !transitRides; i += 1) {
       const leg = legs.find((item) => item.to_index === i);
       const path = leg && leg.ok && Array.isArray(leg.path) ? leg.path : null;
       if (path && path.length >= 2) {
@@ -1731,8 +1770,10 @@ function EstateMap({
         종전에는 오른쪽 위에 같은 문장이 **줌이 낮은 동안 계속** 붙어 있어, 지역 시세를 보려고
         일부러 줌아웃한 사람에게도 잔소리처럼 남았다. 지금은 **넘어간 순간 한 번** 뜨고
         스스로 사라진다. 버튼을 누르면 핀이 보이는 배율까지 당겨 준다.
+        길찾기 · 동선을 보는 동안에는 띄우지 않는다(2026-12-17) — 지도가 경로에 맞춰 저절로
+        축소된 것이라 필요 없는 안내이고, 폰에서는 길찾기 카드의 출발 · 도착 줄을 가렸다.
       */}
-      {pinToast && (
+      {pinToast && !visitRoute && (
         <div style={toastIn ? toastShownStyle : toastHiddenStyle} role="status" aria-live="polite">
           <span style={toastIconStyle} aria-hidden="true">
             {"\u{1F4CD}"}
@@ -2008,8 +2049,48 @@ const ROUTE_ROAD_STYLE = [
   new Style({ stroke: new Stroke({ color: ROUTE_NAVY, width: 8, lineCap: "round", lineJoin: "round" }) }),
   new Style({ stroke: new Stroke({ color: ROUTE_SKY, width: 4, lineCap: "round", lineJoin: "round" }) }),
 ];
+// 대중교통(2026-12-17) — 걷는 구간은 촘촘한 남색 점선, 탄 구간은 흰 테 + 버스(초록) · 지하철(파랑)
+const ROUTE_WALK_STYLE = [
+  new Style({ stroke: new Stroke({ color: "rgba(255, 255, 255, 0.85)", width: 6, lineCap: "round" }) }),
+  new Style({ stroke: new Stroke({ color: ROUTE_NAVY, width: 3.5, lineDash: [1, 7], lineCap: "round" }) }),
+];
+const rideStyles = {};
+function rideStyle(kind) {
+  if (!rideStyles[kind]) {
+    rideStyles[kind] = [
+      new Style({
+        stroke: new Stroke({ color: "rgba(255, 255, 255, 0.85)", width: 10, lineCap: "round", lineJoin: "round" }),
+      }),
+      new Style({
+        stroke: new Stroke({ color: RIDE_COLORS[kind] || RIDE_COLORS.bus, width: 6, lineCap: "round", lineJoin: "round" }),
+      }),
+    ];
+  }
+  return rideStyles[kind];
+}
+function stationStyle(feature) {
+  const kind = feature.get("route_station");
+  return new Style({
+    image: new CircleStyle({
+      radius: 5,
+      fill: new Fill({ color: "#ffffff" }),
+      stroke: new Stroke({ color: RIDE_COLORS[kind] || RIDE_COLORS.bus, width: 3 }),
+    }),
+    text: new Text({
+      text: feature.get("station_name") || "",
+      offsetY: -14,
+      font: "700 11px 'Pretendard','Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif",
+      fill: new Fill({ color: "#0f1f3d" }),
+      stroke: new Stroke({ color: "rgba(255, 255, 255, 0.95)", width: 3.5 }),
+    }),
+    zIndex: 110,
+  });
+}
 const routePointStyles = {};
 function routeStyle(feature) {
+  if (feature.get("route_walk")) return ROUTE_WALK_STYLE;
+  if (feature.get("route_ride")) return rideStyle(feature.get("route_ride"));
+  if (feature.get("route_station")) return stationStyle(feature);
   if (feature.get("route_road")) return ROUTE_ROAD_STYLE;
   if (feature.get("route_line")) return ROUTE_LINE_STYLE;
   const order = feature.get("route_order");
@@ -3032,7 +3113,11 @@ const toastBaseStyle = {
   display: "flex",
   alignItems: "center",
   gap: "0.6rem",
+  // 폭을 글 길이에 맞춘다(2026-12-17). left: 50% 로 놓인 상자는 폭이 화면의 절반 안으로 줄어
+  // 폰에서 글이 한 글자씩 세로로 쌓였다(390px 실측). 최대 폭은 그대로 둔다.
+  width: "max-content",
   maxWidth: "min(30rem, calc(100% - 2rem))",
+  boxSizing: "border-box",
   padding: "0.6rem 0.65rem 0.6rem 0.85rem",
   borderRadius: "12px",
   // 토스트도 카드와 같은 톤이다 — 혼자 더 어두우면 지도 위에서 다른 물건처럼 보인다

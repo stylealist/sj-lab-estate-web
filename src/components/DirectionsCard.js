@@ -2,13 +2,20 @@ import React from "react";
 import { colors } from "../theme";
 import { formatDistance, formatDuration } from "../visitRoute";
 import RouteEndIcon from "./RouteEndIcon";
+import { kakaoTransitUrl, naverTransitUrl } from "../transitRoute";
 
+// 순서는 대중교통 · 차 · 걷기, 직선 버튼은 없앴다(2026-12-17 사용자 요청). 길찾기 키가 없을 때
+// 직선으로 잇는 것은 버튼이 아니라 대비 동작으로만 남는다(mode "line").
 const MODES = [
-  { id: "walk", icon: "🚶", label: "걷기" },
-  { id: "car", icon: "🚗", label: "차" },
-  { id: "line", icon: "📏", label: "직선" },
+  // 대중교통(2026-12-17)은 키가 없어도 보인다 — 그때는 카카오맵 · 네이버지도로 넘긴다
+  { id: "transit", icon: "🚌", label: "대중교통" },
+  { id: "car", icon: "🚗", label: "차", road: true },
+  { id: "walk", icon: "🚶", label: "걷기", road: true },
 ];
 const MODE_VERB = { walk: "걸어서", car: "차로", line: "직선" };
+// 버스 · 지하철 구간 색 — 지도 선과 같다(EstateMap 의 RIDE_COLORS)
+export const RIDE_COLORS = { subway: "#2563eb", bus: "#16a34a" };
+const RIDE_ICON = { subway: "🚇", bus: "🚌" };
 
 const ENDS = [
   { role: "origin", label: "출발", empty: "어디서 출발하나요?" },
@@ -26,6 +33,16 @@ const ENDS = [
  * <p>위쪽에는 <b>걸리는 시간을 크게</b> 적는다(길찾기에서 가장 먼저 보는 값). 거리 · 택시 요금은
  * 그 아래 작게 적는다.
  */
+/*
+  경로 한 줄의 덧말 — 환승 횟수와 요금(2026-12-17). 요금은 카카오 답에만 있고, 카카오도 일부 경로는
+  요금을 비워 보낸다. 비면 적지 않는다(0원으로 보이면 틀린 정보다).
+*/
+function transitMeta(path) {
+  const transfers = path.transfers > 0 ? `환승 ${path.transfers}번` : "환승 없음";
+  const fare = Number(path.fare);
+  return fare > 0 ? `${transfers} · ${fare.toLocaleString("ko-KR")}원` : transfers;
+}
+
 export default function DirectionsCard({
   route,
   left,
@@ -37,6 +54,11 @@ export default function DirectionsCard({
   onChangeEnd,
   onSwap,
   onSelectStop,
+  // 대중교통(2026-12-17) — transit 은 `{status, data, message}`(transitRoute.js)
+  transitReady = false,
+  transit,
+  transitIndex = 0,
+  onTransitPick,
   // 폰에서 접어 둔 상태 — 시간 · 거리와 걷기/차 버튼만 한 덩어리로 보인다(2026-12-17)
   collapsed = false,
   onToggleCollapsed,
@@ -54,7 +76,33 @@ export default function DirectionsCard({
   let big = null;
   let small = "";
   let warn = "";
-  if (both) {
+  let note = "";
+  const isTransit = mode === "transit";
+  const transitState = (transit && transit.status) || "idle";
+  const transitData = transitState === "ok" ? transit.data : null;
+  const transitPaths = (transitData && transitData.ok && transitData.paths) || [];
+  const transitPath = transitPaths[transitIndex] || transitPaths[0] || null;
+  if (both && isTransit) {
+    if (transitPath) {
+      big = `약 ${formatDuration(Number(transitPath.time_min) * 60)}`;
+      small = transitMeta(transitPath);
+      // 먼 거리(직선 60km 넘음)는 기차 · 고속버스가 없는 길만 나온다 — 그 둘은 다른 지도에서 본다
+      if (transitData.far) note = "먼 거리라 기차 · 고속버스가 들어간 길은 빠져 있습니다. 아래 카카오맵 · 네이버지도에서 함께 보세요.";
+    } else if (transitReady && transitState === "loading") {
+      big = "길을 찾는 중…";
+    } else {
+      big = formatDistance(route.totalM);
+      small = "직선거리";
+      if (!transitReady) note = "대중교통 길은 아래 카카오맵 · 네이버지도에서 보실 수 있습니다.";
+      else if (transitState === "error") warn = transit.message || "대중교통 길을 찾지 못했습니다.";
+      else if (transitData && !transitData.ok) {
+        const text = `${transitData.message || "대중교통 길을 찾지 못했습니다."} 아래 카카오맵 · 네이버지도에서 보실 수 있습니다.`;
+        if (transitData.reason === "TOO_CLOSE") note = `${transitData.message} 위에서 걷기를 고르시면 됩니다.`;
+        else if (transitData.reason === "OUT_OF_AREA" || transitData.reason === "NO_RESULT") note = text;
+        else warn = text;
+      }
+    }
+  } else if (both) {
     if (mode !== "line" && legOk) {
       big = `약 ${formatDuration(leg.time_s)}`;
       small = `${MODE_VERB[mode]} ${formatDistance(leg.distance_m)}`;
@@ -71,8 +119,12 @@ export default function DirectionsCard({
     }
   }
 
+  const isLoadingBig = isTransit ? transitReady && transitState === "loading" && !transitPath : roadState === "loading" && mode !== "line";
   // 두 끝이 다 있어야 접는다 — 한쪽이 비었으면 그 줄을 눌러 골라야 한다
   const folded = collapsed && both;
+  const showTransitLinks =
+    both && isTransit && !folded &&
+    (transitPath ? Boolean(transitData && transitData.far) : !(transitReady && (transitState === "loading" || transitState === "idle")));
 
   return (
     <section
@@ -95,7 +147,7 @@ export default function DirectionsCard({
           /* 접었을 때는 제목 자리에 시간 · 거리를 바로 적는다(가장 먼저 보는 값) */
           <span style={foldSummaryStyle} role="status">
             <span aria-hidden="true">🧭</span>
-            <span style={roadState === "loading" && mode !== "line" ? foldBigLoadingStyle : foldBigStyle}>{big}</span>
+            <span style={isLoadingBig ? foldBigLoadingStyle : foldBigStyle}>{big}</span>
             {small ? <span style={foldSmallStyle}>{small}</span> : null}
           </span>
         ) : (
@@ -124,9 +176,9 @@ export default function DirectionsCard({
         </button>
       </div>
 
-      {both && roadReady && (
+      {both && (
         <div style={segStyle} role="group" aria-label="이동 방법">
-          {MODES.map((item) => {
+          {MODES.filter((item) => !item.road || roadReady).map((item) => {
             const on = item.id === mode;
             return (
               <button
@@ -145,11 +197,76 @@ export default function DirectionsCard({
 
       {both && !folded && (
         <div style={summaryStyle} role="status">
-          <span style={roadState === "loading" && mode !== "line" ? bigLoadingStyle : bigStyle}>{big}</span>
+          <span style={isLoadingBig ? bigLoadingStyle : bigStyle}>{big}</span>
           {small ? <span style={smallStyle}>{small}</span> : null}
         </div>
       )}
       {warn && <p style={warnStyle}>{warn}</p>}
+      {!folded && note && <p style={noteStyle}>{note}</p>}
+
+      {/*
+        대중교통 경로 목록(2026-12-17). 빠른 순서로 세 개까지, 누르면 지도에 그 경로를 그린다.
+        고른 경로에는 어디서 타고 어디서 내리는지를 함께 적는다.
+      */}
+      {both && isTransit && !folded && transitPaths.length > 0 && (
+        <div style={pathListStyle} role="list" aria-label="대중교통 경로">
+          {transitPaths.map((path, index) => {
+            const on = path === transitPath;
+            return (
+              <button
+                key={index}
+                type="button"
+                role="listitem"
+                style={on ? pathOnStyle : pathStyle}
+                aria-pressed={on}
+                onClick={() => onTransitPick && onTransitPick(index)}
+              >
+                <span style={pathTopStyle}>
+                  <span style={pathTimeStyle}>약 {formatDuration(Number(path.time_min) * 60)}</span>
+                  <span style={pathMetaStyle}>{transitMeta(path)}</span>
+                </span>
+                <span style={chipRowStyle}>
+                  {path.rides.map((ride, j) => (
+                    <React.Fragment key={j}>
+                      {j > 0 && <span style={chipArrowStyle} aria-hidden="true">›</span>}
+                      <span style={{ ...chipStyle, background: RIDE_COLORS[ride.kind] || RIDE_COLORS.bus }}>
+                        <span aria-hidden="true">{RIDE_ICON[ride.kind] || RIDE_ICON.bus}</span> {ride.route_nm || "노선"}
+                        {ride.also && ride.also.length > 0 ? ` 외 ${ride.also.length}` : ""}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </span>
+                {on && (
+                  <span style={pathStopsStyle}>
+                    {path.rides.map((ride) => `${ride.from_name} → ${ride.to_name}`).join(" · ")}
+                    {path.rides
+                      .filter((ride) => ride.also && ride.also.length > 0)
+                      .map((ride) => ` · 같은 길: ${ride.also.join(", ")}`)
+                      .join("")}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/*
+        다른 지도로 넘기기 — 무료 · 한도 없음 · 전국 · 실시간 도착(2026-12-17). 우리 지도에 경로를
+        그렸으면 숨긴다(2026-12-17 사용자 요청: "검색 결과가 나왔을 때는 안 나오고 못 찾았을 때만").
+        찾는 중에도 숨긴다(나왔다가 사라지면 깜박인다). 단 먼 거리(far)는 기차 · 고속버스가 빠진
+        길만 나오므로 경로가 있어도 남긴다.
+      */}
+      {showTransitLinks && (
+        <div style={linkRowStyle}>
+          <a style={linkStyle} href={kakaoTransitUrl(route.origin, route.dest)} target="_blank" rel="noopener noreferrer">
+            카카오맵에서 보기 <span aria-hidden="true">↗</span>
+          </a>
+          <a style={linkStyle} href={naverTransitUrl(route.origin, route.dest)} target="_blank" rel="noopener noreferrer">
+            네이버지도에서 보기 <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      )}
 
       {/*
         출발 · 도착 두 줄(2026-12-16 사용자 요청: "아이콘이 있던 세련된 UI 로"). 왼쪽 아이콘을
@@ -227,7 +344,16 @@ export default function DirectionsCard({
       {!folded && (
       <p style={footStyle}>
         {isPhone ? "지도를 길게 누르면" : "지도에서 오른쪽 클릭하면"} 그 자리를 출발 · 도착으로 정할 수 있습니다.
-        {both && mode !== "line" && legOk ? " 시간은 TMAP 이 지금 계산한 값입니다." : ""}
+        {both && !isTransit && mode !== "line" && legOk ? " 시간은 TMAP 이 지금 계산한 값입니다." : ""}
+        {both && isTransit && transitPath
+          ? ` 버스 · 지하철 경로는 ${transitData && transitData.provider === "KAKAO" ? "카카오" : "서울시 환승경로"} 정보입니다.`
+          : ""}
+        {both && isTransit && transitPath && transitPath.rides.some((ride) => ride.shape_source === "rail")
+          ? " 지하철 선로 © OpenStreetMap 기여자."
+          : ""}
+        {both && isTransit && transitPath && transitPath.rides.some((ride) => ride.shape_source === "road")
+          ? " 일부 버스 길은 차가 다니는 길로 어림했습니다."
+          : ""}
       </p>
       )}
     </section>
@@ -352,6 +478,61 @@ const bigStyle = {
 const bigLoadingStyle = { ...bigStyle, fontSize: "0.95rem", fontWeight: 600, color: colors.textSoft };
 const smallStyle = { fontSize: "0.78rem", color: colors.textSoft, fontVariantNumeric: "tabular-nums" };
 const warnStyle = { margin: 0, fontSize: "0.72rem", color: colors.warn, lineHeight: 1.45 };
+const noteStyle = { margin: 0, fontSize: "0.72rem", color: colors.textSoft, lineHeight: 1.45 };
+
+// 대중교통 경로 목록
+const pathListStyle = { display: "grid", gap: "0.35rem" };
+const pathStyle = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-start",
+  gap: "0.3rem",
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "0.5rem 0.65rem",
+  borderRadius: "11px",
+  border: `1px solid ${colors.line}`,
+  background: colors.raised,
+  color: colors.text,
+  fontFamily: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+};
+const pathOnStyle = { ...pathStyle, border: `1px solid ${colors.accent}`, background: colors.accentSoft };
+const pathTopStyle = { display: "flex", alignItems: "baseline", gap: "0.45rem" };
+const pathTimeStyle = { fontSize: "0.9rem", fontWeight: 800, fontVariantNumeric: "tabular-nums" };
+const pathMetaStyle = { fontSize: "0.72rem", color: colors.textSoft };
+const chipRowStyle = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.25rem" };
+const chipStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.2rem",
+  padding: "0.12rem 0.45rem",
+  borderRadius: "999px",
+  color: "#ffffff",
+  fontSize: "0.7rem",
+  fontWeight: 700,
+  whiteSpace: "nowrap",
+};
+const chipArrowStyle = { fontSize: "0.75rem", color: colors.textFaint };
+const pathStopsStyle = { fontSize: "0.7rem", color: colors.textSoft, lineHeight: 1.45, overflowWrap: "anywhere" };
+const linkRowStyle = { display: "flex", gap: "0.4rem" };
+const linkStyle = {
+  flex: 1,
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "0.25rem",
+  padding: "0.5rem 0.4rem",
+  borderRadius: "10px",
+  border: `1px solid ${colors.lineStrong}`,
+  background: colors.raised,
+  color: colors.text,
+  fontSize: "0.74rem",
+  fontWeight: 600,
+  textDecoration: "none",
+  whiteSpace: "nowrap",
+};
 
 const endsStyle = {
   display: "flex",

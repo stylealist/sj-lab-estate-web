@@ -382,6 +382,8 @@ export const deletePlan = (planId) => send("DELETE", `/member/plans/${planId}`);
 */
 export const fetchRouteStatus = () => get("/member/route/status");
 export const fetchRoadRoute = (mode, stops) => send("POST", "/member/route", { mode, stops });
+/** 대중교통 경로(2026-12-17, 카카오 전국 → 안 되면 서울 환승경로 수도권). 실패도 200 + ok:false + 이유로 온다. */
+export const fetchTransitRoute = (from, to) => send("POST", "/member/route/transit", { from, to });
 /** 출발지 찾기 — 역 · 주소 · 건물 이름(2026-12-16). lon·lat 은 그 근처를 먼저 보여 줄 기준점. */
 export const searchRoutePlaces = (q, lon, lat) => get("/member/route/places", { q, lon, lat });
 /** 지도에서 고른 점의 이름 · 주소(2026-12-16, 오른쪽 클릭으로 출발 · 도착 정하기). */
