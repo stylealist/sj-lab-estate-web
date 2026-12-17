@@ -113,14 +113,18 @@ export default function PriceHistory({ propertyType, aptSeq, complex, askingPyeo
               {(complex && complex.aptNm) || aptSeq}
               {umdNm ? ` · ${umdNm}` : ""} · 실거래 신고 기준
             </div>
-
-        {/* 이 칸만 스크롤한다 — 창 머리와 아래 설명은 늘 보인다(sheetLayout.js) */}
-        <div style={bodyStyle}>
           </div>
           <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
             ✕
           </button>
         </div>
+
+        {/*
+          이 칸만 스크롤한다 — 창 머리와 아래 설명은 늘 보인다(sheetLayout.js).
+          2026-12-17 사용자 지적("이전 가격 보기 팝업이 깨져서 나온다"): 이 칸이 머리 안에서 열리고
+          바로 닫혀, 평형 · 매매/전월세 · 목록이 모두 머리의 가로줄에 끼어 세로로 찌그러졌다.
+        */}
+        <div style={bodyStyle}>
 
         {areas.length > 0 && (
           <div style={chipRowStyle}>

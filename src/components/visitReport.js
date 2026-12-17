@@ -1,6 +1,6 @@
 import { fetchReview, fetchReviewFileBlob, formatManwon } from "../api";
 import { REVIEW_ITEMS } from "./VisitReview";
-import { askingRef } from "../askingRef";
+import { askingRef, listingPlace, listingsOf } from "../askingRef";
 
 /*
   **임장 보고서 한 장**(2026-12-04 사용자 요청).
@@ -88,6 +88,9 @@ const STYLES = `
        letter-spacing: 0.05em; background: #e9f0fb; border-left: 3px solid #2563eb;
        border-radius: 0 6px 6px 0;
        -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* 매물이 여럿일 때 매물마다 붙는 작은 머리(2026-12-17) */
+  h3 { font-size: 11.5px; margin: 12px 0 6px; color: #1b3159; font-weight: 700; }
+  h3 + table, table + h3 { margin-top: 6px; }
   table { width: 100%; border-collapse: collapse;
           border: 1px solid #dfe8f6; border-radius: 8px; overflow: hidden; }
   th, td { padding: 7px 10px; border-bottom: 1px solid #e6ecf7; text-align: left;
@@ -310,6 +313,31 @@ function blocks({ review, note, shots, videoCount, photoTotal, cap }) {
  */
 function askingBlock(review) {
   if (!review) return "";
+  /*
+    매물이 여러 개면 매물마다 표 하나다(2026-12-17). 머리에 "매물 1 · 101동 12층" 을 적어
+    어느 집 값인지 종이에서도 가린다. 하나뿐이면 예전과 같은 모양이다.
+  */
+  const listings = listingsOf(review);
+  if (!listings.length) return "";
+  const multi = listings.length > 1;
+  const tables = listings
+    .map((one, index) => {
+      const body = listingRows(one);
+      if (!body) return "";
+      const place = listingPlace(one);
+      const head = multi ? `<h3>매물 ${index + 1}${place ? ` · ${esc(place)}` : ""}</h3>` : "";
+      const placeRow = !multi && place ? `<tr><th>동 · 층</th><td>${esc(place)}</td></tr>` : "";
+      return `${head}<table>${placeRow}${body}</table>`;
+    })
+    .filter(Boolean);
+  if (!tables.length) return "";
+  return `
+  <h2>${multi ? "본 매물 · 호가" : "호가 · 중개사"}</h2>
+  ${tables.join("")}`;
+}
+
+/** 매물 한 개의 줄들. 적은 것이 없으면 빈 글자. */
+function listingRows(review) {
   const price = Number(review.asking_price) || 0;
   const pyeong = Number(review.asking_pyeong) || 0;
   const rows = [];
@@ -335,10 +363,7 @@ function askingBlock(review) {
   if (review.agent_nm) rows.push(`<tr><th>중개사무소</th><td>${esc(review.agent_nm)}</td></tr>`);
   if (review.agent_tel) rows.push(`<tr><th>연락처</th><td>${esc(review.agent_tel)}</td></tr>`);
   if (review.agent_memo) rows.push(`<tr><th>들은 말</th><td>${esc(review.agent_memo)}</td></tr>`);
-  if (!rows.length) return "";
-  return `
-  <h2>호가 · 중개사</h2>
-  <table>${rows.join("")}</table>`;
+  return rows.join("");
 }
 
 /** 첨부 목록에서 사진을 글자로 바꿔 담는다. 동영상은 개수만 센다. */
@@ -416,7 +441,7 @@ ${STYLES}</style></head>
   <header class="band">
     <div class="band-in">
       <div>
-        <div class="kicker">sj-lab 임장 노트 · 임장 보고서</div>
+        <div class="kicker">SJ 임장 노트 · 임장 보고서</div>
         <h1>${esc(complex.aptNm || aptSeq)}</h1>
         <div class="meta">${esc(meta || "주소 정보 없음")}</div>
       </div>
@@ -432,7 +457,7 @@ ${STYLES}</style></head>
   </main>
 
   <footer>
-    <span>sj-lab 임장 노트에서 뽑았습니다</span>
+    <span>SJ 임장 노트에서 뽑았습니다</span>
     <span>${esc(aptSeq)}</span>
   </footer>
   </div>
@@ -601,7 +626,7 @@ ${STYLES}</style></head>
   <header class="band">
     <div class="band-in">
       <div>
-        <div class="kicker">sj-lab 임장 노트 · 임장 보고서</div>
+        <div class="kicker">SJ 임장 노트 · 임장 보고서</div>
         <h1>${parts.length}개 단지</h1>
         <div class="meta">${parts
           .map((part) => esc(part.entry.complex.aptNm || part.entry.aptSeq))
@@ -620,7 +645,7 @@ ${STYLES}</style></head>
   </main>
 
   <footer>
-    <span>sj-lab 임장 노트에서 뽑았습니다</span>
+    <span>SJ 임장 노트에서 뽑았습니다</span>
     <span>${parts.length}개 단지</span>
   </footer>
   </div>

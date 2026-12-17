@@ -71,47 +71,20 @@ export default function DealList({ rows, mode, maxHeight = "17rem", limit }) {
     return out;
   }, [rows, mode]);
 
-  /*
-    몸통에 생긴 **스크롤 막대 두께**를 재어 머리말 오른쪽에 같은 여백을 준다(2026-12-09).
-    머리말과 몸통이 다른 상자라 맞추지 않으면 마지막 칸이 막대 두께만큼 어긋난다.
-    운영체제·브라우저마다 두께가 달라 값을 적어 두지 않고 **실제로 잰다.**
-
-    **매 렌더 뒤에 다시 잰다.** "거래 내역이 바뀔 때만" 재면 상자가 제 크기를 갖기 전에 재서
-    늘 0 이 나왔다. 값이 같으면 상태를 바꾸지 않으므로 되풀이되지 않는다.
-  */
-  const bodyRef = useRef(null);
-  const [gutter, setGutter] = useState(0);
-  useLayoutEffect(() => {
-    const box = bodyRef.current;
-    const width = box ? Math.max(0, box.offsetWidth - box.clientWidth) : 0;
-    setGutter((prev) => (prev === width ? prev : width));
-  });
-
   return (
     <>
-      {/*
-        **머리말과 몸통을 따로 둔다**(2026-12-09 사용자 요청). 한 상자 안에서 머리말만 위에
-        붙이면(sticky) 스크롤 막대가 머리말 옆까지 올라와 머리말이 반쯤 잘려 보였다.
-        두 표의 칸 너비는 **`tableLayout: fixed` + 같은 `colgroup`** 으로 맞춘다.
-      */}
-      <div style={boxStyle}>
-        <div style={headBoxStyle(gutter)}>
-          <table style={tableStyle}>
-            <Cols />
-            <thead>
-              <tr>
-                <th style={thStyle}>계약일</th>
-                <th style={thNumStyle}>층</th>
-                <th style={thNumStyle}>전용(㎡)</th>
-                <th style={thNumStyle}>{mode === "trade" ? "거래가" : "보증금 / 월세"}</th>
-              </tr>
-            </thead>
-          </table>
-        </div>
-        <div ref={bodyRef} style={{ ...bodyBoxStyle, maxHeight }}>
-          <table style={tableStyle}>
-            <Cols />
-            <tbody>
+      <ScrollTable
+        widths={COL_WIDTHS}
+        maxHeight={maxHeight}
+        head={
+          <tr>
+            <th style={thStyle}>계약일</th>
+            <th style={thNumStyle}>층</th>
+            <th style={thNumStyle}>전용(㎡)</th>
+            <th style={thNumStyle}>{mode === "trade" ? "거래가" : "보증금 / 월세"}</th>
+          </tr>
+        }
+      >
               {rows.map((row, idx) => (
                 <tr key={`${row.deal_year}-${row.deal_month}-${row.deal_day}-${idx}`}>
                   <td style={tdStyle}>
@@ -148,10 +121,7 @@ export default function DealList({ rows, mode, maxHeight = "17rem", limit }) {
                   )}
                 </tr>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      </ScrollTable>
       {limit && rows.length >= limit && (
         <p style={moreNoteStyle}>
           가장 최근 {limit.toLocaleString()}건까지 보여 줍니다 — 더 오래된 거래도 있습니다.
@@ -195,13 +165,63 @@ function DealMark({ mark }) {
 const COL_WIDTHS = ["25%", "13%", "20%", "42%"];
 
 /** 두 표에 같은 칸 너비를 넣는다(한 곳만 고치면 어긋나므로 함께 쓴다). */
-function Cols() {
+function Cols({ widths }) {
   return (
     <colgroup>
-      {COL_WIDTHS.map((width) => (
-        <col key={width} style={{ width }} />
+      {widths.map((width, index) => (
+        <col key={index} style={{ width }} />
       ))}
     </colgroup>
+  );
+}
+
+/**
+ * **머리말은 고정, 몸통만 스크롤하는 표 틀**(2026-12-17 떼어 냄).
+ *
+ * <p>거래 내역과 단지 상세의 <b>월별 매매 · 전월세</b> 표가 함께 쓴다(사용자 요청: "월별 매매가
+ * 수가 많아질수록 아래로 쭉 나열돼 나와 — 거래 내역처럼"). 종전에는 월별 표가 맨 바깥 표라
+ * 기간을 길게 잡으면 패널이 수백 줄로 늘어 아래 주변 환경까지 한참 내려가야 했다.
+ *
+ * <p><b>머리말과 몸통을 따로 둔다</b>(2026-12-09 사용자 요청). 한 상자 안에서 머리말만 위에
+ * 붙이면(sticky) 스크롤 막대가 머리말 옆까지 올라와 머리말이 반쯤 잘려 보였다.
+ * 두 표의 칸 너비는 <b>`tableLayout: fixed` + 같은 `colgroup`</b> 으로 맞춘다.
+ *
+ * @param widths    칸 너비(합 100%). 머리말 · 몸통 두 표에 같이 들어간다
+ * @param head      `<tr>` 하나(머리말 줄)
+ * @param children  몸통의 `<tr>` 들
+ * @param maxHeight 몸통 높이 상한 — 넘으면 그 안에서 스크롤한다
+ */
+export function ScrollTable({ widths, head, children, maxHeight = "17rem" }) {
+  /*
+    몸통에 생긴 **스크롤 막대 두께**를 재어 머리말 오른쪽에 같은 여백을 준다(2026-12-09).
+    머리말과 몸통이 다른 상자라 맞추지 않으면 마지막 칸이 막대 두께만큼 어긋난다.
+    운영체제·브라우저마다 두께가 달라 값을 적어 두지 않고 **실제로 잰다.**
+
+    **매 렌더 뒤에 다시 잰다.** "내용이 바뀔 때만" 재면 상자가 제 크기를 갖기 전에 재서
+    늘 0 이 나왔다. 값이 같으면 상태를 바꾸지 않으므로 되풀이되지 않는다.
+  */
+  const bodyRef = useRef(null);
+  const [gutter, setGutter] = useState(0);
+  useLayoutEffect(() => {
+    const box = bodyRef.current;
+    const width = box ? Math.max(0, box.offsetWidth - box.clientWidth) : 0;
+    setGutter((prev) => (prev === width ? prev : width));
+  });
+  return (
+    <div style={boxStyle}>
+      <div style={headBoxStyle(gutter)}>
+        <table style={tableStyle}>
+          <Cols widths={widths} />
+          <thead>{head}</thead>
+        </table>
+      </div>
+      <div ref={bodyRef} style={{ ...bodyBoxStyle, maxHeight }}>
+        <table style={tableStyle}>
+          <Cols widths={widths} />
+          <tbody>{children}</tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

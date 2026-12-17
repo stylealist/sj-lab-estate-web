@@ -9,7 +9,7 @@ import {
 } from "../api";
 import { colors, ghostButton, hint, primaryButton } from "../theme";
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
-import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
+import { ASKING_TONE_COLOR, askingRef, listingPlace, listingsOf, pickListing } from "../askingRef";
 import { openVisitReportBundle } from "./visitReport";
 
 /**
@@ -117,15 +117,22 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
     호가는 **싼 쪽이 좋다**(평균 매매가와 같은 규칙). 평형이 제각각이면 견주기 어렵지만,
     그 사실은 줄에 적어 두고 숫자 자체는 그대로 견준다.
   */
-  const askingOf = (row) =>
-    row.review && row.review.asking_price ? Number(row.review.asking_price) : null;
+  /*
+    한 단지에 매물이 여러 개일 수 있다(2026-12-17). 칸마다 **대표 평형과 같은 매물 중 가장 싼
+    것**을 세운다(`pickListing`) — 아무거나 고르면 24평 호가가 34평 옆에 서서 싸 보인다.
+  */
+  const listingOf = (row) => (row.review ? pickListing(listingsOf(row.review), row.pyeong) : null);
+  const askingOf = (row) => {
+    const one = listingOf(row);
+    return one ? Number(one.asking_price) : null;
+  };
   /*
     **평형이 서로 다르면 가장 싼 값을 꼽지 않는다**(2026-12-16). 24평 호가가 34평보다 싼 것은
     당연한데, 파란 칸이 붙으면 "여기가 더 싸다" 로 읽힌다. 평형이 같을 때만 견준다.
   */
   const askingPyeongs = rows
     .filter((r) => askingOf(r) != null)
-    .map((r) => Number(r.review.asking_pyeong) || 0);
+    .map((r) => Number(listingOf(r).asking_pyeong) || 0);
   const askingComparable =
     askingPyeongs.length > 1 && askingPyeongs.every((p) => p === askingPyeongs[0]);
   const bestAsking = askingComparable ? best(rows.map(askingOf), "min") : null;
@@ -234,7 +241,7 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                 지나간 값이고 이것이 지금 부르는 값이라, 둘이 떨어져 있으면 견줄 수 없다.
                 아무 단지에도 안 적었으면 줄을 그리지 않는다.
               */}
-              {rows.some((r) => r.review && r.review.asking_price) && (
+              {rows.some((r) => askingOf(r) != null) && (
                 <Row
                   label="내가 들은 호가"
                   rows={rows}
@@ -243,8 +250,10 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                     return bestAsking != null && value != null && value === bestAsking;
                   }}
                   render={(r) => {
-                    const review = r.review;
-                    if (!review || !review.asking_price) return "-";
+                    const review = listingOf(r);
+                    if (!review) return "-";
+                    const more = listingsOf(r.review).filter((l) => Number(l.asking_price) > 0).length - 1;
+                    const place = listingPlace(review);
                     /*
                       **평형이 다르면 그 사실을 적는다.** 한 단지에 24평·34평이 있어,
                       대표 평형과 다른 평형의 호가를 나란히 두면 싸 보이거나 비싸 보인다.
@@ -256,6 +265,11 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                         {formatManwon(Number(review.asking_price))}
                         {pyeong ? <span style={askingPyeongStyle}>{` ${pyeong}평`}</span> : null}
                         {other ? <span style={askingWarnStyle}> 대표 평형과 다름</span> : null}
+                        {place || more > 0 ? (
+                          <span style={askingPlaceStyle}>
+                            {[place, more > 0 ? `매물 ${more}개 더` : ""].filter(Boolean).join(" · ")}
+                          </span>
+                        ) : null}
                       </span>
                     );
                   }}
@@ -266,12 +280,12 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                 호가끼리는 견주기 어려워도, "제 단지 실거래보다 몇 %" 는 단지를 가로질러
                 나란히 볼 수 있다. 계산은 서버가 한다.
               */}
-              {rows.some((r) => askingRef(r.review)) && (
+              {rows.some((r) => askingRef(listingOf(r))) && (
                 <Row
                   label="호가 vs 실거래"
                   rows={rows}
                   render={(r) => {
-                    const ref = askingRef(r.review);
+                    const ref = askingRef(listingOf(r));
                     if (!ref) return "-";
                     return (
                       <span style={{ ...askingRefStyle, color: ASKING_TONE_COLOR[ref.tone] }} title={ref.detail}>
@@ -429,6 +443,8 @@ export default ComplexCompare;
 
 const askingPyeongStyle = { fontSize: "0.78rem", color: colors.textFaint, fontWeight: 600 };
 const askingWarnStyle = { fontSize: "0.72rem", color: colors.warn };
+/* 어느 매물인지(동 · 층)와 다른 매물 수. 값 아래 한 줄로 작게 */
+const askingPlaceStyle = { display: "block", fontSize: "0.7rem", color: colors.textFaint, fontWeight: 400 };
 const askingRefStyle = { fontSize: "0.76rem", fontWeight: 600, lineHeight: 1.45 };
 const askingRefDetailStyle = {
   display: "block",

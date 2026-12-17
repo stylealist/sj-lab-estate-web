@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { colors, rowHeight } from "../theme";
 import { formatCount, formatManwonShort } from "../api";
+import { ASKING_TONE_COLOR, askingRef, listingsOf, pickListing } from "../askingRef";
+import { formatPlanDate } from "./VisitPlans";
 
 /**
  * 지도 위 <b>내 단지</b> 팝업 — 담아 둔 단지와 메모를 <b>지도를 떠나지 않고</b> 한 번에 본다
@@ -20,8 +22,15 @@ import { formatCount, formatManwonShort } from "../api";
  * @param marks App 이 들고 있는 `{ favorites, notes }` — 지도 말풍선 표시와 **같은 자료**다.
  *              여기서 따로 받아오지 않으므로 담자마자 목록에도 바로 나타난다.
  * @param favorites 관심 단지 목록(이름·지역·새 거래·좌표). 열었을 때만 받아 온다.
+ * @param plans     앞으로 갈 임장 계획(오늘부터, 갈 예정만). 열었을 때 함께 받는다. 표가 없으면 빈 목록.
+ *
+ * <p><b>임장 정보를 함께 적는다</b>(2026-12-17 사용자 지적: "기능이 추가된 것에 비해 내 단지에 나오는
+ * 정보가 너무 없고, 임장 노트인데 임장 관련 정보가 안 나온다"). 종전에는 이름 · 동 · 메모뿐이었다.
+ * 이제 맨 위에 <b>다가오는 임장</b>을 세우고, 단지마다 <b>내 점수 · 다녀온 날 · 다음 일정 · 호가(최근
+ * 실거래와 견준 값) · 최근 실거래가 · 준공 연도</b>를 적는다. 새로 묻는 것은 계획 목록 하나다 —
+ * 임장 기록은 지도 말풍선 표시용으로 이미 받아 둔 `marks.reviews` 를 그대로 쓴다.
  */
-function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onGoMyPage }) {
+function MinePopover({ enabled, marks, favorites, plans, loading, onOpen, onSelect, onGoMyPage }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
 
@@ -88,6 +97,24 @@ function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onG
         }))
     : [];
 
+  /*
+    다가오는 임장 — 날짜 · 시각 순. 단지마다 **가장 가까운 한 번**을 따로 들고 있다가 목록 줄에도 적는다.
+    시각이 없는 계획은 그날의 맨 뒤로 보낸다(시각을 정한 일정이 먼저 움직인다).
+  */
+  const upcoming = (plans || [])
+    .filter((plan) => plan && plan.plan_status === "PLANNED")
+    .slice()
+    .sort((a, b) =>
+      `${a.plan_date} ${a.plan_time || "99:99"}`.localeCompare(`${b.plan_date} ${b.plan_time || "99:99"}`)
+    );
+  const nextPlanOf = {};
+  upcoming.forEach((plan) => {
+    if (!nextPlanOf[plan.apt_seq]) nextPlanOf[plan.apt_seq] = plan;
+  });
+  const reviews = (marks && marks.reviews) || {};
+  const visitedCount = Object.keys(reviews).filter((key) => reviews[key] && reviews[key].visit_date).length;
+  const totalCount = favRows.length + noteOnlyRows.length;
+
   const handleToggle = () => {
     const next = !open;
     setOpen(next);
@@ -128,6 +155,20 @@ function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onG
               내 임장 노트 →
             </button>
           </div>
+          {/* 한 줄 요약 — 담은 곳 · 가 본 곳 · 갈 예정 */}
+          {totalCount > 0 && (
+            <div style={summaryStyle}>
+              <span>
+                담은 곳 <b style={summaryNumStyle}>{formatCount(totalCount)}</b>
+              </span>
+              <span>
+                가 본 곳 <b style={summaryNumStyle}>{formatCount(visitedCount)}</b>
+              </span>
+              <span>
+                갈 예정 <b style={summaryNumStyle}>{formatCount(upcoming.length)}</b>
+              </span>
+            </div>
+          )}
 
           <div style={listStyle}>
             {loading && favRows.length === 0 && <p style={hintStyle}>불러오는 중…</p>}
@@ -139,6 +180,31 @@ function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onG
               </p>
             )}
 
+            {upcoming.length > 0 && (
+              <>
+                <div style={groupLabelStyle}>다가오는 임장 {formatCount(upcoming.length)}</div>
+                {upcoming.slice(0, 5).map((plan) => (
+                  <button
+                    key={plan.plan_id}
+                    type="button"
+                    style={planItemStyle}
+                    onClick={() => pick(plan)}
+                    title="지도에서 이 단지로 가기"
+                  >
+                    <span style={planWhenStyle}>
+                      {formatPlanDate(plan.plan_date)}
+                      {plan.plan_time ? ` ${plan.plan_time}` : ""}
+                    </span>
+                    <span style={planNameStyle}>{plan.apt_nm || plan.apt_seq}</span>
+                    {plan.umd_nm && <span style={planDongStyle}>{plan.umd_nm}</span>}
+                  </button>
+                ))}
+                {upcoming.length > 5 && (
+                  <span style={moreStyle}>외 {formatCount(upcoming.length - 5)}건은 내 임장 노트에서 봅니다</span>
+                )}
+              </>
+            )}
+
             {favRows.length > 0 && (
               <>
                 <div style={groupLabelStyle}>관심 단지 {formatCount(favRows.length)}</div>
@@ -147,6 +213,8 @@ function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onG
                     key={row.apt_seq}
                     row={row}
                     note={(marks && marks.notes[row.apt_seq]) || row.note}
+                    review={reviews[row.apt_seq]}
+                    plan={nextPlanOf[row.apt_seq]}
                     favorite
                     onPick={() => pick(row)}
                   />
@@ -158,7 +226,14 @@ function MinePopover({ enabled, marks, favorites, loading, onOpen, onSelect, onG
               <>
                 <div style={groupLabelStyle}>메모만 남긴 단지 {formatCount(noteOnlyRows.length)}</div>
                 {noteOnlyRows.map((row) => (
-                  <Item key={row.apt_seq} row={row} note={row.note} onPick={() => pick(row)} />
+                  <Item
+                    key={row.apt_seq}
+                    row={row}
+                    note={row.note}
+                    review={reviews[row.apt_seq]}
+                    plan={nextPlanOf[row.apt_seq]}
+                    onPick={() => pick(row)}
+                  />
                 ))}
               </>
             )}
@@ -177,9 +252,16 @@ export default MinePopover;
  * <p>이름이 없을 수 있다(메모만 남긴 단지는 단지 키만 들고 있다). 그때는 키를 그대로 적는다 —
  * 빈 줄로 두면 누를 것이 없는 것처럼 보인다.
  */
-function Item({ row, note, favorite, onPick }) {
+function Item({ row, note, review, plan, favorite, onPick }) {
   const fresh = (Number(row.trade_new_count) || 0) + (Number(row.rent_new_count) || 0);
   const targetHit = Number(row.target_hit_count) || 0;
+  const avg = review && review.score_avg != null ? Number(review.score_avg) : null;
+  // 호가 — 매물이 여럿이면 대표 한 개(가장 싼 것)만, 나머지는 "외 N개" 로 센다
+  const listings = review ? listingsOf(review).filter((one) => Number(one.asking_price) > 0) : [];
+  const listing = listings.length ? pickListing(listings, null) : null;
+  const ref = listing ? askingRef(listing) : null;
+  const sub = [row.umd_nm, row.build_year ? `${row.build_year}년 준공` : ""].filter(Boolean).join(" · ");
+  const lastDeal = Number(row.trade_last_amount) > 0 ? row.trade_last_amount : null;
   return (
     <button type="button" style={itemStyle} onClick={onPick} title="지도에서 이 단지로 가기">
       <span style={itemHeadStyle}>
@@ -193,7 +275,45 @@ function Item({ row, note, favorite, onPick }) {
         </span>
         {fresh > 0 && <span style={freshStyle}>새 {formatCount(fresh)}</span>}
       </span>
-      {row.umd_nm && <span style={itemSubStyle}>{row.umd_nm}</span>}
+      {sub && <span style={itemSubStyle}>{sub}</span>}
+      {/*
+        **임장 줄**(2026-12-17). 내 점수와 다녀온 날, 다음에 갈 날을 한 줄에. 둘 다 없으면 "아직 안 가 봄"
+        을 흐리게 적는다 — 빈칸이면 기록이 없는 것인지 안 불러온 것인지 알 수 없다.
+      */}
+      {review || plan ? (
+        <span style={itemVisitStyle}>
+          {avg != null && <span style={itemScoreStyle}>★ {avg.toFixed(1)}</span>}
+          {review && review.visit_date && <span>{shortYmd(review.visit_date)} 다녀옴</span>}
+          {review && !review.visit_date && avg == null && <span>임장 기록 있음</span>}
+          {plan && (
+            <span style={itemPlanStyle}>
+              📅 {formatPlanDate(plan.plan_date)}
+              {plan.plan_time ? ` ${plan.plan_time}` : ""} 갈 예정
+            </span>
+          )}
+        </span>
+      ) : (
+        <span style={itemNoVisitStyle}>아직 안 가 봄</span>
+      )}
+      {listing && (
+        <span style={itemAskStyle}>
+          호가 {formatManwonShort(listing.asking_price)}
+          {listing.asking_pyeong ? ` · ${listing.asking_pyeong}평` : ""}
+          {ref && ref.tone !== "none" && (
+            <span style={{ color: ASKING_TONE_COLOR[ref.tone] || colors.textFaint }}>
+              {" "}
+              · 실거래보다 {ref.tone === "same" ? "비슷" : ref.text.replace(/^.*보다 /, "")}
+            </span>
+          )}
+          {listings.length > 1 ? ` · 외 ${formatCount(listings.length - 1)}개` : ""}
+        </span>
+      )}
+      {lastDeal && (
+        <span style={itemDealStyle}>
+          최근 매매 {formatManwonShort(lastDeal)}
+          {row.trade_last_ymd ? ` · ${shortYmd(row.trade_last_ymd)}` : ""}
+        </span>
+      )}
       {/*
         목표가는 **닿았을 때만 적던 것**을 정해 둔 것까지 적도록 넓혔다(2026-11-26 사용자 요청).
         "이 단지에 얼마를 걸어 뒀는지" 가 목록에서 바로 보여야 다시 열어 볼 일이 준다.
@@ -214,6 +334,13 @@ function Item({ row, note, favorite, onPick }) {
       {note && <span style={itemNoteStyle}>{note}</span>}
     </button>
   );
+}
+
+/** "20261019" · "2026-10-19" → "26.10.19" (좁은 줄에 들어가게) */
+function shortYmd(value) {
+  const digits = String(value || "").replace(/[^0-9]/g, "");
+  if (digits.length !== 8) return String(value || "");
+  return `${digits.slice(2, 4)}.${digits.slice(4, 6)}.${digits.slice(6, 8)}`;
 }
 
 const wrapStyle = { position: "relative", display: "flex", alignItems: "center" };
@@ -275,7 +402,8 @@ const panelStyle = {
   position: "absolute",
   top: "calc(100% + 0.5rem)",
   left: 0,
-  width: "min(22rem, calc(100vw - 8rem))",
+  // 임장 줄이 늘어 조금 넓혔다(2026-12-17). 폰에서는 종전과 같이 화면 폭에 맞춘다
+  width: "min(24rem, calc(100vw - 8rem))",
   padding: "0.7rem 0.75rem 0.75rem",
   borderRadius: "12px",
   background: colors.surfaceSolid,
@@ -398,6 +526,63 @@ const itemNoteStyle = {
   WebkitBoxOrient: "vertical",
   overflow: "hidden",
 };
+
+// 한 줄 요약(담은 곳 · 가 본 곳 · 갈 예정)
+const summaryStyle = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "0.25rem 0.8rem",
+  marginBottom: "0.35rem",
+  fontSize: "0.72rem",
+  color: colors.textFaint,
+};
+const summaryNumStyle = { color: colors.text, fontWeight: 700 };
+
+// 다가오는 임장 한 줄 — 날짜가 먼저 읽히게 왼쪽에 굵게
+const planItemStyle = {
+  display: "flex",
+  alignItems: "baseline",
+  gap: "0.45rem",
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "0.4rem 0.55rem",
+  borderRadius: "9px",
+  border: `1px solid ${colors.accentBar}`,
+  background: colors.accentSoft,
+  color: colors.text,
+  fontFamily: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+  minWidth: 0,
+};
+const planWhenStyle = { flexShrink: 0, fontSize: "0.76rem", fontWeight: 700, color: colors.accent };
+const planNameStyle = {
+  flex: 1,
+  minWidth: 0,
+  fontSize: "0.8rem",
+  fontWeight: 600,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+const planDongStyle = { flexShrink: 0, fontSize: "0.7rem", color: colors.textFaint };
+const moreStyle = { fontSize: "0.7rem", color: colors.textFaint, padding: "0 0.2rem" };
+
+// 임장 줄 — 점수 · 다녀온 날 · 다음 일정
+const itemVisitStyle = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: "0.1rem 0.5rem",
+  marginTop: "0.1rem",
+  fontSize: "0.73rem",
+  color: colors.textSoft,
+};
+const itemScoreStyle = { color: colors.warn, fontWeight: 700 };
+const itemPlanStyle = { color: colors.accent, fontWeight: 600 };
+const itemNoVisitStyle = { marginTop: "0.1rem", fontSize: "0.72rem", color: colors.textFaint };
+const itemAskStyle = { fontSize: "0.73rem", color: colors.textSoft };
+const itemDealStyle = { fontSize: "0.72rem", color: colors.textFaint };
 
 const hintStyle = {
   margin: 0,

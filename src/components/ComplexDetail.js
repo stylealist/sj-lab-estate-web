@@ -17,11 +17,12 @@ import {
   isLoggedIn,
 } from "../api";
 import TrendChart from "./TrendChart";
+import Dropdown from "./Dropdown";
 import FavoriteBar from "./FavoriteBar";
 import ToolButton, { toolbarStyle } from "./ToolButton";
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 import { VisitPlanButton } from "./VisitPlans";
-import DealList, { toJeonseEquivalent } from "./DealList";
+import DealList, { ScrollTable, toJeonseEquivalent } from "./DealList";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -63,6 +64,14 @@ function ComplexDetail({
   knownLat,
   fromYm,
   toYm,
+  /*
+    기간을 여기서도 바꾼다(2026-12-17 사용자 지적: "고른 기간이 언제인지 알 수 없고, 다시 고르려면
+    아파트 선택을 나가서 다시 선택해야 돼"). 값은 App 이 들고 있는 것 하나다 — 지역 패널의 기간과
+    같은 값이라 여기서 바꾸면 그쪽(과 지도 핀)도 함께 바뀐다.
+  */
+  monthOptions,
+  onChangeFromYm,
+  onChangeToYm,
   areaM2,
   onClose,
   memberReady,
@@ -244,6 +253,38 @@ function ComplexDetail({
   const currentArea = useMemo(() => areas.find((a) => a.pyeong === pyeong) || null, [areas, pyeong]);
 
   const monthly = mode === "trade" ? tradeMonthly : rentMonthly;
+
+  // ── 기간 줄(2026-12-17) ──
+  const monthSelectOptions = useMemo(
+    () => (monthOptions || []).map((ym) => ({ value: String(ym), label: formatYmLong(ym) })),
+    [monthOptions]
+  );
+  const canPickPeriod = monthSelectOptions.length > 0 && Boolean(onChangeFromYm) && Boolean(onChangeToYm);
+  // 시작이 끝보다 늦어지면 다른 쪽도 함께 옮긴다 — 거꾸로 된 기간은 빈 표만 남긴다
+  const pickFromYm = (value) => {
+    onChangeFromYm(value);
+    if (String(value) > String(toYm)) onChangeToYm(value);
+  };
+  const pickToYm = (value) => {
+    onChangeToYm(value);
+    if (String(value) < String(fromYm)) onChangeFromYm(value);
+  };
+  const periodText = fromYm && toYm ? `${formatYmLong(fromYm)} ~ ${formatYmLong(toYm)}` : "고른 기간";
+  /*
+    "전체" 일 때 **실제로 언제부터 언제까지인지**(2026-12-17 사용자 지적: "전체 기간이 언제부터
+    언제까지인지 알 수 없다"). 받은 월별 기록에서 거래가 있는 첫 달과 끝 달을 읽는다 — 매매와
+    전월세 둘 다 본다(한쪽만 있는 단지가 있다).
+  */
+  const wholeRangeText = useMemo(() => {
+    const yms = tradeMonthly
+      .concat(rentMonthly)
+      .filter((row) => Number(row.deal_count) > 0 || Number(row.jeonse_count) > 0 || Number(row.wolse_count) > 0)
+      .map((row) => String(row.ym))
+      .filter((ym) => ym.length === 6)
+      .sort();
+    if (!yms.length) return loading ? "전체 기간 · 불러오는 중" : "전체 기간";
+    return `${formatYmLong(yms[0])} ~ ${formatYmLong(yms[yms.length - 1])} (전체)`;
+  }, [tradeMonthly, rentMonthly, loading]);
   // 표는 최근 달이 위로 — 지도에서 핀을 누르는 사람은 "지금 얼마인가"를 먼저 본다
   const rows = useMemo(() => monthly.slice().reverse(), [monthly]);
   // 거래 내역도 탭을 따라 바뀐다(매매 ↔ 전월세). 서버가 최근 계약일 먼저로 정렬해 준다.
@@ -606,13 +647,46 @@ function ComplexDetail({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/*
+            **기간 줄**(2026-12-17). 종전에는 "고른 기간 ▾ / 전체 기간 ▾" 단추 하나라 그 기간이 언제인지
+            보이지 않았고, 기간을 바꾸려면 단지를 닫고 지역 패널로 가야 했다. 이제 시작 · 끝 달을 여기서
+            고르고, "전체" 를 켜면 **이 단지 기록이 실제로 언제부터 언제까지인지**를 적는다.
+          */}
+          <div style={periodRowStyle}>
+            <span style={periodLabelStyle}>기간</span>
+            {wholePeriod || !canPickPeriod ? (
+              <span style={periodWholeStyle} title="이 단지의 거래 기록 전체입니다">
+                {wholePeriod ? wholeRangeText : periodText}
+              </span>
+            ) : (
+              <span style={periodPickStyle}>
+                <Dropdown
+                  options={monthSelectOptions}
+                  value={String(fromYm)}
+                  onChange={pickFromYm}
+                  ariaLabel="시작 월"
+                  style={periodSelectStyle}
+                />
+                <span style={periodTildeStyle}>~</span>
+                <Dropdown
+                  options={monthSelectOptions}
+                  value={String(toYm)}
+                  onChange={pickToYm}
+                  ariaLabel="끝 월"
+                  style={periodSelectStyle}
+                />
+              </span>
+            )}
             <button
               type="button"
-              style={periodStyle}
+              style={wholePeriod ? periodWholeOnStyle : periodStyle}
               onClick={() => setWholePeriod((prev) => !prev)}
-              title="표와 차트에 담을 기간을 바꿉니다"
+              aria-pressed={wholePeriod}
+              title={wholePeriod ? "고른 기간으로 돌아갑니다" : "이 단지 거래 기록 전체를 봅니다"}
             >
-              {wholePeriod ? "전체 기간 ▾" : "고른 기간 ▾"}
+              전체
             </button>
           </div>
 
@@ -664,7 +738,7 @@ function ComplexDetail({
                 </span>
               </div>
               <p style={gapNoteStyle}>
-                {wholePeriod ? "전체 기간" : "고른 기간"}의 매매 {formatCount(gapInfo.tradeCount)}건 ·
+                {wholePeriod ? wholeRangeText : periodText} 매매 {formatCount(gapInfo.tradeCount)}건 ·
                 {gapInfo.converted ? " 월세 " : " 전세 "}
                 {formatCount(gapInfo.rentCount)}건을 건수로 가중해 낸 평균입니다.
                 {gapInfo.converted
@@ -738,16 +812,23 @@ function ComplexDetail({
           {rows.length === 0 ? (
             <p style={noteStyle}>{loading ? "불러오는 중…" : "표시할 거래가 없습니다."}</p>
           ) : mode === "trade" ? (
-            <table style={tableStyle}>
-              <thead>
+            /*
+              **월별 표도 거래 내역처럼 머리말 고정 + 몸통만 스크롤**(2026-12-17 사용자 요청: "월별 매매가
+              수가 많아질수록 아래로 쭉 나열돼 나와"). 기간을 길게 잡으면 수백 줄이 되어 아래 주변 환경 ·
+              거래 내역까지 한참 내려가야 했다. 틀은 거래 내역과 같은 `ScrollTable` 이다.
+            */
+            <ScrollTable
+              widths={MONTHLY_TRADE_COLS}
+              maxHeight={MONTHLY_MAX_HEIGHT}
+              head={
                 <tr>
-                  <th style={thStyle}>월</th>
-                  <th style={thNumStyle}>건수</th>
-                  <th style={thNumStyle}>평균</th>
-                  <th style={thNumStyle}>최저~최고</th>
+                  <th style={monthThStyle}>월</th>
+                  <th style={monthThNumStyle}>건수</th>
+                  <th style={monthThNumStyle}>평균</th>
+                  <th style={monthThNumStyle}>최저~최고</th>
                 </tr>
-              </thead>
-              <tbody>
+              }
+            >
                 {rows.map((row) => (
                   <tr key={row.ym}>
                     <td style={tdStyle}>{formatYm(row.ym)}</td>
@@ -760,18 +841,19 @@ function ComplexDetail({
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+            </ScrollTable>
           ) : (
-            <table style={tableStyle}>
-              <thead>
+            <ScrollTable
+              widths={MONTHLY_RENT_COLS}
+              maxHeight={MONTHLY_MAX_HEIGHT}
+              head={
                 <tr>
-                  <th style={thStyle}>월</th>
-                  <th style={thNumStyle}>전세</th>
-                  <th style={thNumStyle}>월세 (보증금/월)</th>
+                  <th style={monthThStyle}>월</th>
+                  <th style={monthThNumStyle}>전세</th>
+                  <th style={monthThNumStyle}>월세 (보증금/월)</th>
                 </tr>
-              </thead>
-              <tbody>
+              }
+            >
                 {rows.map((row) => (
                   <tr key={row.ym}>
                     <td style={tdStyle}>{formatYm(row.ym)}</td>
@@ -806,8 +888,7 @@ function ComplexDetail({
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+            </ScrollTable>
           )}
 
           {/*
@@ -1025,13 +1106,36 @@ const modeStyle = {
 const modeActiveStyle = { ...modeStyle, background: colors.accentSolid, border: `1px solid ${colors.accentSolid}`, color: "#ffffff", fontWeight: 600 };
 
 const periodStyle = {
+  flexShrink: 0,
   border: `1px solid ${colors.line}`,
   borderRadius: "8px",
   padding: "0.35rem 0.7rem",
   fontSize: "0.82rem",
+  fontFamily: "inherit",
   background: colors.raised,
   color: colors.textSoft,
   cursor: "pointer",
+};
+const periodWholeOnStyle = {
+  ...periodStyle,
+  background: colors.accentSolid,
+  border: `1px solid ${colors.accentSolid}`,
+  color: "#ffffff",
+  fontWeight: 600,
+};
+// 기간 줄 — "기간" 이름 · 시작 ~ 끝(또는 전체 기간 글) · 전체 단추
+const periodRowStyle = { marginTop: "0.55rem", display: "flex", alignItems: "center", gap: "0.45rem", minWidth: 0 };
+const periodLabelStyle = { flexShrink: 0, fontSize: "0.78rem", color: colors.textFaint };
+const periodPickStyle = { flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: "0.3rem" };
+const periodSelectStyle = { flex: "1 1 0", minWidth: 0 };
+const periodTildeStyle = { color: colors.textFaint, fontSize: "0.8rem" };
+const periodWholeStyle = {
+  flex: 1,
+  minWidth: 0,
+  fontSize: "0.84rem",
+  fontWeight: 600,
+  color: colors.text,
+  overflowWrap: "anywhere",
 };
 
 const headlineStyle = {
@@ -1237,12 +1341,10 @@ const noTradeNoteStyle = {
 
 // 숫자 표는 **자리폭이 같아야**(tabular-nums) 위아래로 비교된다. 줄 간격이 없어 숫자가
 // 뭉쳐 보였고 12.5px 는 작았다(2026-10-28 가독성 지적).
-const tableStyle = {
-  width: "100%",
-  borderCollapse: "collapse",
-  fontSize: "0.84rem",
-  fontVariantNumeric: "tabular-nums",
-};
+// 월별 표 칸 너비(머리말 · 몸통이 같은 값을 쓴다) · 몸통 높이 상한(거래 내역과 같다)
+const MONTHLY_TRADE_COLS = ["20%", "14%", "24%", "42%"];
+const MONTHLY_RENT_COLS = ["20%", "34%", "46%"];
+const MONTHLY_MAX_HEIGHT = "17rem";
 
 const thStyle = {
   textAlign: "left",
@@ -1255,6 +1357,9 @@ const thStyle = {
 };
 
 const thNumStyle = { ...thStyle, textAlign: "right" };
+// 고정 머리말 칸 — 밑줄은 머리말 상자가 그리고, 바탕은 비치지 않게 불투명하게 둔다
+const monthThStyle = { ...thStyle, borderBottom: "none", background: colors.raisedSolid };
+const monthThNumStyle = { ...monthThStyle, textAlign: "right" };
 
 const tdStyle = {
   padding: "0.45rem 0.4rem",

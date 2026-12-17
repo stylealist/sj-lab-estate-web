@@ -23,7 +23,7 @@ import TargetForm from "./TargetForm";
 import VisitPlans, { todayYmd } from "./VisitPlans";
 // 항목 목록과 별은 VisitReview 가 내보낸다 — 두 곳에 따로 적으면 항목이 엇갈린다
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
-import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
+import { ASKING_TONE_COLOR, askingRef, listingPlace, listingsOf } from "../askingRef";
 
 /*
   **비교는 2~4개**다(왼쪽 패널과 같은 값). 하나는 비교가 아니고, 다섯 개부터는 가로로 다
@@ -812,25 +812,42 @@ function ReviewCard({ row, onOpen, edit }) {
         호가(2026-12-16). **점수 줄 아래, 한 줄평 위**에 둔다 — 임장에서 들은 값이라
         내가 적은 글과 한 묶음이다. 안 적었으면 줄을 그리지 않는다.
       */}
-      {row.asking_price ? (
-        <p style={reviewAskingStyle}>
-          호가 {formatManwon(Number(row.asking_price))}
-          {row.asking_pyeong ? ` · ${row.asking_pyeong}평` : ""}
-          {row.agent_nm ? <span style={reviewAgentStyle}>{` · ${row.agent_nm}`}</span> : null}
-        </p>
-      ) : null}
       {/*
-        **호가를 최근 실거래와 견준 한 줄**(2026-12-16). 숫자만 적혀 있으면 비싼지 싼지
-        알 수 없었다. 계산은 서버가 하고 여기서는 글로만 바꾼다(`askingRef`).
+        매물이 여러 개일 수 있다(2026-12-17). 카드가 길어지지 않게 **세 개까지** 줄로 적고
+        나머지는 "외 N개" 로 센다 — 전부 보려면 기록 창을 연다.
+        **호가를 최근 실거래와 견준 한 줄**(2026-12-16)은 매물마다 붙는다. 계산은 서버가 하고
+        여기서는 글로만 바꾼다(`askingRef`).
       */}
       {(() => {
-        const ref = askingRef(row);
-        if (!ref) return null;
+        const listings = listingsOf(row).filter((l) => Number(l.asking_price) > 0 || l.agent_nm);
+        if (!listings.length) return null;
+        const shown = listings.slice(0, 3);
         return (
-          <p style={{ ...reviewRefStyle, color: ASKING_TONE_COLOR[ref.tone] }} title={ref.detail}>
-            {ref.text}
-            {ref.detail ? <span style={reviewRefDetailStyle}>{ref.detail}</span> : null}
-          </p>
+          <>
+            {shown.map((one, index) => {
+              const ref = askingRef(one);
+              const place = listingPlace(one);
+              return (
+                <div key={one.listing_id || index}>
+                  <p style={reviewAskingStyle}>
+                    {one.asking_price ? `호가 ${formatManwon(Number(one.asking_price))}` : "호가 미기입"}
+                    {one.asking_pyeong ? ` · ${one.asking_pyeong}평` : ""}
+                    {place ? ` · ${place}` : ""}
+                    {one.agent_nm ? <span style={reviewAgentStyle}>{` · ${one.agent_nm}`}</span> : null}
+                  </p>
+                  {ref ? (
+                    <p style={{ ...reviewRefStyle, color: ASKING_TONE_COLOR[ref.tone] }} title={ref.detail}>
+                      {ref.text}
+                      {ref.detail ? <span style={reviewRefDetailStyle}>{ref.detail}</span> : null}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+            {listings.length > shown.length ? (
+              <p style={reviewRefDetailStyle}>{`매물 ${listings.length - shown.length}개 더`}</p>
+            ) : null}
+          </>
         );
       })()}
       {row.remark && <p style={reviewRemarkStyle}>{row.remark}</p>}

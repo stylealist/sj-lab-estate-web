@@ -11,6 +11,7 @@ import {
   fetchFavoriteTargets,
   linkKakao,
   fetchFavorites,
+  fetchPlans,
   fetchMapFacilities,
   fetchMemberStatus,
   fetchRouteStatus,
@@ -40,6 +41,7 @@ import useRoadRoute from "./useRoadRoute";
 import useTransitRoute from "./transitRoute";
 import MyPage from "./components/MyPage";
 import MinePopover from "./components/MinePopover";
+import { todayYmd } from "./components/DateCalendar";
 import { colors } from "./theme";
 import LoadingBar from "./components/LoadingBar";
 import About from "./components/About";
@@ -419,6 +421,8 @@ function App() {
     담기·메모가 바뀌면(`memberReload`) 다음에 열 때 다시 받는다.
   */
   const [mineRows, setMineRows] = useState([]);
+  // 같은 팝업의 "다가오는 임장"(2026-12-17) — 오늘부터 갈 예정인 계획. 열 때 관심 목록과 함께 받는다
+  const [minePlans, setMinePlans] = useState([]);
   const [mineLoading, setMineLoading] = useState(false);
   const mineLoadedRef = useRef(0);
   /*
@@ -948,16 +952,21 @@ function App() {
   const handleOpenMine = useCallback(() => {
     if (mineLoadedRef.current === memberReload && mineRows.length > 0) return;
     setMineLoading(true);
-    fetchFavorites()
-      .then((res) => {
+    Promise.all([
+      fetchFavorites(),
+      // 계획 표가 없으면 묻지 않는다. 실패해도 관심 목록은 그대로 보여 준다
+      planReady ? fetchPlans({ status: "PLANNED", from: todayYmd() }).catch(() => null) : null,
+    ])
+      .then(([res, plans]) => {
         setMineRows((res && res.items) || []);
+        setMinePlans((plans && plans.items) || []);
         mineLoadedRef.current = memberReload;
       })
       .catch(() => {
         // 팝업이 비어 보일 뿐이다 — 지도는 그대로 간다
       })
       .finally(() => setMineLoading(false));
-  }, [memberReload, mineRows.length]);
+  }, [memberReload, mineRows.length, planReady]);
 
   /** 지도 핀을 누르면 왼쪽 패널에 그 단지를 연다(핀 라벨과 같은 값이 패널에서 자세히 보인다). */
   const handleSelectComplexFromMap = useCallback((pin) => {
@@ -1200,6 +1209,9 @@ function App() {
                     knownLat={selectedComplex.lat}
                     fromYm={fromYm}
                     toYm={toYm}
+                    monthOptions={monthOptions}
+                    onChangeFromYm={setFromYm}
+                    onChangeToYm={setToYm}
                     areaM2={complexAreaM2}
                     onClose={() => setSelectedComplex(null)}
                     memberReady={memberReady}
@@ -1287,6 +1299,7 @@ function App() {
                   enabled={Boolean(memberMarks)}
                   marks={memberMarks}
                   favorites={mineRows}
+                  plans={minePlans}
                   loading={mineLoading}
                   onOpen={handleOpenMine}
                   onSelect={handleSelectComplexFromSearch}

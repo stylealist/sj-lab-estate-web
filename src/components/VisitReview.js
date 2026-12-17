@@ -17,7 +17,7 @@ import { colors, input, primaryButton } from "../theme";
 import { sheetBody, sheetFoot, sheetFrame, sheetHead } from "../sheetLayout";
 import DateCalendar, { describeYmd } from "./DateCalendar";
 import { openVisitReport } from "./visitReport";
-import { ASKING_TONE_COLOR, askingRef } from "../askingRef";
+import { ASKING_TONE_COLOR, askingRef, listingsOf } from "../askingRef";
 import PriceHistory from "./PriceHistory";
 
 /*
@@ -123,6 +123,31 @@ function VisitDateField({ value, onChange }) {
   );
 }
 
+/*
+  매물 한 개(2026-12-17). **글자로 들고 있는다**(호가 칸과 같은 까닭). `key` 는 화면에서만
+  쓰는 이름표다 — 줄을 지우면 아래 줄이 위로 올라오는데, 순번을 key 로 쓰면 입력칸이 섞인다.
+*/
+let listingSeq = 0;
+const LISTING_FIELDS = ["asking_price", "asking_pyeong", "dong", "floor_info", "agent_nm", "agent_tel", "agent_memo"];
+const blankListing = () => {
+  listingSeq += 1;
+  const one = { key: `l${listingSeq}` };
+  LISTING_FIELDS.forEach((field) => {
+    one[field] = "";
+  });
+  return one;
+};
+const listingToDraft = (listing) => {
+  const one = blankListing();
+  // 저장된 매물 번호. 실거래 비교를 그 매물에 맞춰 붙이는 데만 쓴다(보내지 않는다)
+  one.listing_id = listing.listing_id == null ? null : listing.listing_id;
+  LISTING_FIELDS.forEach((field) => {
+    one[field] = listing[field] == null ? "" : String(listing[field]);
+  });
+  return one;
+};
+const listingFilled = (listing) => LISTING_FIELDS.some((field) => String(listing[field] || "").trim());
+
 const blankDraft = () => {
   /*
     호가·중개사(2026-12-16). **글자로 들고 있는다** — 숫자로 두면 입력 중에 0 이 끼어들고,
@@ -131,11 +156,8 @@ const blankDraft = () => {
   const base = {
     visit_date: "",
     remark: "",
-    asking_price: "",
-    asking_pyeong: "",
-    agent_nm: "",
-    agent_tel: "",
-    agent_memo: "",
+    // 매물 여러 개(2026-12-17). 처음에는 빈 매물 한 칸을 둔다 — 예전 호가 칸과 같은 모양이다
+    listings: [blankListing()],
   };
   REVIEW_ITEMS.forEach((item) => {
     base[item.key] = 0;
@@ -189,6 +211,8 @@ function VisitReview({
   const [viewing, setViewing] = useState(null);
   // 이전 가격 보기 창(2026-12-16). 떠 있는 동안 Esc 는 그 창이 먼저 받는다
   const [priceOpen, setPriceOpen] = useState(false);
+  // 한 기록에 적을 수 있는 매물 수. 서버가 기록과 함께 알린다(매물 표가 없으면 1)
+  const [listingMax, setListingMax] = useState(1);
   const rootRef = useRef(null);
   // 입력칸을 그릴 항목 — 주차는 컬럼이 있을 때만(2026-12-02)
   const items = extraReady ? REVIEW_ITEMS : REVIEW_ITEMS.filter((x) => !x.extra);
@@ -201,6 +225,7 @@ function VisitReview({
     const saved = data && data.saved;
     setRow(saved ? data : null);
     setFiles((data && data.files) || []);
+    if (data && data.listing_max != null) setListingMax(Math.max(1, Number(data.listing_max) || 1));
     const base = blankDraft();
     if (saved) {
       REVIEW_ITEMS.forEach((item) => {
@@ -208,11 +233,8 @@ function VisitReview({
       });
       base.visit_date = data.visit_date || "";
       base.remark = data.remark || "";
-      base.asking_price = data.asking_price == null ? "" : String(data.asking_price);
-      base.asking_pyeong = data.asking_pyeong == null ? "" : String(data.asking_pyeong);
-      base.agent_nm = data.agent_nm || "";
-      base.agent_tel = data.agent_tel || "";
-      base.agent_memo = data.agent_memo || "";
+      const saved = listingsOf(data);
+      if (saved.length) base.listings = saved.map(listingToDraft);
     }
     setDraft(base);
   }, []);
@@ -278,8 +300,14 @@ function VisitReview({
         openVisitReport({
           aptSeq,
           complex: complex || {},
-          // 고치지 않은 호가면 서버가 낸 실거래 비교도 함께 싣는다(고쳤으면 옛 비교는 뺀다)
-          review: sameAsking(row, draft) ? { ...pickAskingRef(row), ...draft } : draft,
+          // 고치지 않은 매물이면 서버가 낸 실거래 비교도 함께 싣는다(고쳤으면 옛 비교는 뺀다)
+          review: {
+            ...draft,
+            listings: draft.listings.filter(listingFilled).map((one) => {
+              const saved = savedListingFor(row, draft.listings, one);
+              return saved ? { ...pickAskingRef(saved), ...one } : one;
+            }),
+          },
           files,
           note,
         })
@@ -300,7 +328,25 @@ function VisitReview({
     if (saving) return;
     setSaving(true);
     setError("");
-    saveReview(aptSeq, draft, propertyType)
+    /*
+      매물은 `listings` 로만 보낸다(2026-12-17). 서버는 매물 표가 없으면 첫 매물을 예전 호가
+      칸에 적는다. 비워 둔 매물 칸은 보내지 않는다.
+    */
+    const { listings, ...rest } = draft;
+    saveReview(
+      aptSeq,
+      {
+        ...rest,
+        listings: listings.filter(listingFilled).map((one) => {
+          const out = {};
+          LISTING_FIELDS.forEach((field) => {
+            out[field] = String(one[field] || "").trim();
+          });
+          return out;
+        }),
+      },
+      propertyType
+    )
       .then((data) => {
         applyRow(data);
         setOpen(false);
@@ -526,49 +572,17 @@ function VisitReview({
             현장에서 듣는 호가다. **칸이 없으면 이 영역만 사라진다.**
           */}
           {askingReady && (
-            <Section title="호가 · 중개사" hint="오늘 들은 값을 적어 둡니다">
-              <div style={askingRowStyle}>
-                <Field label="호가" style={askingPriceFieldStyle}>
-                  <span style={unitWrapStyle}>
-                    <input
-                      style={askingPriceStyle}
-                      value={draft.asking_price}
-                      inputMode="numeric"
-                      maxLength={9}
-                      placeholder="예: 152000"
-                      aria-label="호가 (만원)"
-                      onChange={(event) =>
-                        setDraft((prev) => ({ ...prev, asking_price: onlyDigits(event.target.value) }))
-                      }
-                    />
-                    <span style={unitStyle} aria-hidden="true">
-                      만원
-                    </span>
-                  </span>
-                </Field>
-                <Field label="평형" style={askingPyeongFieldStyle}>
-                  <span style={unitWrapStyle}>
-                    <input
-                      style={askingPyeongStyle}
-                      value={draft.asking_pyeong}
-                      inputMode="numeric"
-                      maxLength={3}
-                      placeholder="34"
-                      aria-label="호가 평형"
-                      onChange={(event) =>
-                        setDraft((prev) => ({ ...prev, asking_pyeong: onlyDigits(event.target.value) }))
-                      }
-                    />
-                    <span style={unitStyle} aria-hidden="true">
-                      평
-                    </span>
-                  </span>
-                </Field>
-                {/*
-                  **이전 가격 보기**(2026-12-16 사용자 요청). 호가를 적다가 그 단지가 예전에
-                  얼마에 팔렸는지 보려면 창을 닫고 왼쪽 패널로 가야 했다 — 적던 것을 두고 떠나는
-                  일이라 이 창 위에 같은 거래 내역을 띄운다(`PriceHistory`).
-                */}
+            <Section
+              title={listingMax > 1 ? "본 매물 · 호가" : "호가 · 중개사"}
+              hint={listingMax > 1 ? `오늘 본 매물을 ${listingMax}개까지 적어 둡니다` : "오늘 들은 값을 적어 둡니다"}
+            >
+              {/*
+                **이전 가격 보기**(2026-12-16 사용자 요청). 호가를 적다가 그 단지가 예전에
+                얼마에 팔렸는지 보려면 창을 닫고 왼쪽 패널로 가야 했다 — 적던 것을 두고 떠나는
+                일이라 이 창 위에 같은 거래 내역을 띄운다(`PriceHistory`). 매물이 여러 개가 되며
+                카드마다 두지 않고 영역 맨 위에 하나만 둔다(2026-12-17).
+              */}
+              <div style={listingToolRowStyle}>
                 <button
                   type="button"
                   style={historyButtonStyle}
@@ -580,72 +594,40 @@ function VisitReview({
                 </button>
               </div>
               {/*
-                **적은 값을 사람이 읽는 꼴로 되비춘다.** 만원 단위로 받기 때문에 자릿수를
-                하나 더 치거나 덜 치기 쉽다(1억 5천을 15000 이 아니라 150000 으로).
+                매물 한 개 = 카드 한 장(2026-12-17 사용자 요청: "한 단지에 매물 여러 개 적기").
+                현장에서는 한 단지에서 동 · 층 · 중개사가 다른 매물을 여러 개 본다.
               */}
-              {draft.asking_price ? (
-                <p style={askingPreviewStyle}>
-                  {formatManwon(Number(draft.asking_price)) +
-                    (draft.asking_pyeong ? ` · ${draft.asking_pyeong}평` : "")}
-                </p>
-              ) : null}
-              {/*
-                **최근 실거래와 견준 줄**(2026-12-16). 서버가 **저장된 값으로** 계산하므로,
-                칸을 고친 뒤에는 옛 계산을 보여 주지 않고 "저장하면 견줍니다" 로 바꾼다
-                — 고친 값 옆에 옛 비교가 붙으면 틀린 숫자가 된다.
-              */}
-              {(() => {
-                const ref = sameAsking(row, draft) ? askingRef(row) : null;
-                if (ref) {
-                  return (
-                    <p style={{ ...askingRefStyle, color: ASKING_TONE_COLOR[ref.tone] }}>
-                      {ref.text}
-                      {ref.detail ? <span style={askingRefDetailStyle}>{ref.detail}</span> : null}
-                    </p>
-                  );
-                }
-                if (!draft.asking_price) return null;
-                return (
-                  <p style={{ ...askingRefStyle, color: colors.textFaint, fontWeight: 400 }}>
-                    {draft.asking_pyeong
-                      ? "저장하면 같은 평형의 최근 실거래와 견줍니다"
-                      : "평형을 적으면 최근 실거래와 견줍니다"}
-                  </p>
-                );
-              })()}
-              <div style={askingRowStyle}>
-                <Field label="중개사무소" style={agentFieldStyle}>
-                  <input
-                    style={askingFieldStyleFull}
-                    value={draft.agent_nm}
-                    maxLength={60}
-                    placeholder="예: 도곡역공인"
-                    aria-label="중개사무소 이름"
-                    onChange={(event) => setDraft((prev) => ({ ...prev, agent_nm: event.target.value }))}
-                  />
-                </Field>
-                <Field label="연락처" style={agentFieldStyle}>
-                  <input
-                    style={askingFieldStyleFull}
-                    value={draft.agent_tel}
-                    maxLength={30}
-                    inputMode="tel"
-                    placeholder="예: 02-555-1234"
-                    aria-label="중개사 연락처"
-                    onChange={(event) => setDraft((prev) => ({ ...prev, agent_tel: event.target.value }))}
-                  />
-                </Field>
-              </div>
-              <Field label="들은 말" count={`${draft.agent_memo.length}/300`}>
-                <textarea
-                  style={agentMemoStyle}
-                  value={draft.agent_memo}
-                  maxLength={300}
-                  rows={2}
-                  placeholder="예: 급매라 다음 주까지, 샷시 교체함"
-                  onChange={(event) => setDraft((prev) => ({ ...prev, agent_memo: event.target.value }))}
+              {draft.listings.map((one, index) => (
+                <ListingCard
+                  key={one.key}
+                  listing={one}
+                  index={index}
+                  multi={listingMax > 1}
+                  saved={savedListingFor(row, draft.listings, one)}
+                  canDrop={draft.listings.length > 1 || listingFilled(one)}
+                  onChange={(field, value) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      listings: prev.listings.map((x) => (x.key === one.key ? { ...x, [field]: value } : x)),
+                    }))
+                  }
+                  onDrop={() =>
+                    setDraft((prev) => {
+                      const rest = prev.listings.filter((x) => x.key !== one.key);
+                      return { ...prev, listings: rest.length ? rest : [blankListing()] };
+                    })
+                  }
                 />
-              </Field>
+              ))}
+              {listingMax > 1 && draft.listings.length < listingMax && (
+                <button
+                  type="button"
+                  style={addListingStyle}
+                  onClick={() => setDraft((prev) => ({ ...prev, listings: [...prev.listings, blankListing()] }))}
+                >
+                  + 매물 추가 ({draft.listings.length}/{listingMax})
+                </button>
+              )}
             </Section>
           )}
 
@@ -781,7 +763,7 @@ function VisitReview({
           propertyType={propertyType}
           aptSeq={aptSeq}
           complex={complex}
-          askingPyeong={draft.asking_pyeong}
+          askingPyeong={(draft.listings.find((x) => x.asking_pyeong) || {}).asking_pyeong || ""}
           onClose={() => setPriceOpen(false)}
         />
       )}
@@ -994,13 +976,167 @@ function FileViewer({ aptSeq, file, canCaption, onCaption, onClose }) {
 }
 
 /**
- * 저장된 호가 · 평형과 창의 값이 같은가. 서버의 실거래 비교는 **저장된 값으로** 계산되므로
- * 같을 때만 그 비교를 쓴다 — 고친 값 옆에 옛 비교가 붙으면 틀린 숫자가 된다.
+ * 창의 매물에 맞는 **저장된 매물**. 서버의 실거래 비교는 저장된 값으로 계산되므로, 호가 ·
+ * 평형이 같을 때만 그 비교를 쓴다 — 고친 값 옆에 옛 비교가 붙으면 틀린 숫자가 된다.
+ * 저장된 매물 번호로 찾는다 — 위 매물을 지우면 순번이 당겨져 다른 매물과 견주게 된다.
+ * 번호가 없으면(매물 표가 없을 때의 한 개) 같은 자리의 것과 견준다.
  */
-function sameAsking(row, draft) {
-  if (!row || row.asking_price == null) return false;
-  const savedPyeong = row.asking_pyeong != null ? String(row.asking_pyeong) : "";
-  return String(row.asking_price) === draft.asking_price && savedPyeong === draft.asking_pyeong;
+function savedListingFor(row, draftListings, one) {
+  const saved = listingsOf(row);
+  const index = draftListings.indexOf(one);
+  const match =
+    one.listing_id != null
+      ? saved.find((x) => x.listing_id === one.listing_id)
+      : index >= 0 && saved[index] && saved[index].listing_id == null
+        ? saved[index]
+        : null;
+  if (!match || match.asking_price == null) return null;
+  const savedPyeong = match.asking_pyeong != null ? String(match.asking_pyeong) : "";
+  return String(match.asking_price) === one.asking_price && savedPyeong === one.asking_pyeong ? match : null;
+}
+
+/**
+ * 매물 카드 한 장(2026-12-17). 호가 · 평형 · 동 · 층이 한 줄, 중개사가 한 줄, 들은 말이 한 칸이다.
+ * `multi` 가 거짓이면(매물 표가 없을 때) 머리 줄 없이 예전 호가 영역과 같은 모양이다.
+ */
+function ListingCard({ listing, index, multi, saved, canDrop, onChange, onDrop }) {
+  const set = (field) => (event) => onChange(field, event.target.value);
+  const digits = (field) => (event) => onChange(field, onlyDigits(event.target.value));
+  const ref = saved ? askingRef(saved) : null;
+  return (
+    <div style={multi ? listingCardStyle : listingPlainStyle}>
+      {multi && (
+        <div style={listingHeadStyle}>
+          <span style={listingTitleStyle}>매물 {index + 1}</span>
+          {canDrop && (
+            <button type="button" style={listingDropStyle} onClick={onDrop} aria-label={`매물 ${index + 1} 지우기`}>
+              지우기
+            </button>
+          )}
+        </div>
+      )}
+      <div style={askingRowStyle}>
+        <Field label="호가" style={askingPriceFieldStyle}>
+          <span style={unitWrapStyle}>
+            <input
+              style={askingPriceStyle}
+              value={listing.asking_price}
+              inputMode="numeric"
+              maxLength={9}
+              placeholder="예: 152000"
+              aria-label="호가 (만원)"
+              onChange={digits("asking_price")}
+            />
+            <span style={unitStyle} aria-hidden="true">
+              만원
+            </span>
+          </span>
+        </Field>
+        <Field label="평형" style={askingPyeongFieldStyle}>
+          <span style={unitWrapStyle}>
+            <input
+              style={askingPyeongStyle}
+              value={listing.asking_pyeong}
+              inputMode="numeric"
+              maxLength={3}
+              placeholder="34"
+              aria-label="호가 평형"
+              onChange={digits("asking_pyeong")}
+            />
+            <span style={unitStyle} aria-hidden="true">
+              평
+            </span>
+          </span>
+        </Field>
+        {/*
+          동 · 층은 **글로 받는다** — 층을 정확히 모르고 "고층" 만 듣는 일이 흔하다. 숫자만 적으면
+          표시할 때 "동" · "층" 을 붙인다(`listingPlace`). 매물 표가 없으면 저장할 칸이 없어 숨긴다.
+        */}
+        {multi && (
+          <>
+            <Field label="동" style={listingSmallFieldStyle}>
+              <input
+                style={askingFieldStyleFull}
+                value={listing.dong}
+                maxLength={20}
+                placeholder="101"
+                aria-label="동"
+                onChange={set("dong")}
+              />
+            </Field>
+            <Field label="층" style={listingSmallFieldStyle}>
+              <input
+                style={askingFieldStyleFull}
+                value={listing.floor_info}
+                maxLength={20}
+                placeholder="12 · 고층"
+                aria-label="층"
+                onChange={set("floor_info")}
+              />
+            </Field>
+          </>
+        )}
+      </div>
+      {/*
+        **적은 값을 사람이 읽는 꼴로 되비춘다.** 만원 단위로 받기 때문에 자릿수를
+        하나 더 치거나 덜 치기 쉽다(1억 5천을 15000 이 아니라 150000 으로).
+      */}
+      {listing.asking_price ? (
+        <p style={askingPreviewStyle}>
+          {formatManwon(Number(listing.asking_price)) + (listing.asking_pyeong ? ` · ${listing.asking_pyeong}평` : "")}
+        </p>
+      ) : null}
+      {/*
+        **최근 실거래와 견준 줄**(2026-12-16). 서버가 저장된 값으로 계산하므로, 칸을 고친 뒤에는
+        옛 계산을 보여 주지 않고 "저장하면 견줍니다" 로 바꾼다.
+      */}
+      {ref ? (
+        <p style={{ ...askingRefStyle, color: ASKING_TONE_COLOR[ref.tone] }}>
+          {ref.text}
+          {ref.detail ? <span style={askingRefDetailStyle}>{ref.detail}</span> : null}
+        </p>
+      ) : listing.asking_price ? (
+        <p style={{ ...askingRefStyle, color: colors.textFaint, fontWeight: 400 }}>
+          {listing.asking_pyeong
+            ? "저장하면 같은 평형의 최근 실거래와 견줍니다"
+            : "평형을 적으면 최근 실거래와 견줍니다"}
+        </p>
+      ) : null}
+      <div style={askingRowStyle}>
+        <Field label="중개사무소" style={agentFieldStyle}>
+          <input
+            style={askingFieldStyleFull}
+            value={listing.agent_nm}
+            maxLength={60}
+            placeholder="예: 도곡역공인"
+            aria-label="중개사무소 이름"
+            onChange={set("agent_nm")}
+          />
+        </Field>
+        <Field label="연락처" style={agentFieldStyle}>
+          <input
+            style={askingFieldStyleFull}
+            value={listing.agent_tel}
+            maxLength={30}
+            inputMode="tel"
+            placeholder="예: 02-555-1234"
+            aria-label="중개사 연락처"
+            onChange={set("agent_tel")}
+          />
+        </Field>
+      </div>
+      <Field label="들은 말" count={`${listing.agent_memo.length}/300`}>
+        <textarea
+          style={agentMemoStyle}
+          value={listing.agent_memo}
+          maxLength={300}
+          rows={2}
+          placeholder="예: 급매라 다음 주까지, 샷시 교체함"
+          onChange={set("agent_memo")}
+        />
+      </Field>
+    </div>
+  );
 }
 
 /** 저장된 기록에서 실거래 비교 칸만 꺼낸다(보고서에 함께 싣는다). */
@@ -1277,6 +1413,44 @@ const askingRefDetailStyle = {
   fontSize: "0.68rem",
   fontWeight: 400,
   color: colors.textFaint,
+};
+/* 매물 카드(2026-12-17). 칸들이 어느 매물 것인지 보이게 테두리로 묶는다 */
+const listingCardStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "0.5rem",
+  padding: "0.65rem 0.7rem 0.75rem",
+  borderRadius: "10px",
+  border: `1px solid ${colors.line}`,
+  background: colors.raised,
+  minWidth: 0,
+};
+/* 매물 표가 없을 때 — 테두리 없이 예전 호가 영역과 같은 모양 */
+const listingPlainStyle = { display: "flex", flexDirection: "column", gap: "0.5rem", minWidth: 0 };
+const listingHeadStyle = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" };
+const listingTitleStyle = { fontSize: "0.8rem", fontWeight: 700, color: colors.text };
+const listingDropStyle = {
+  border: "none",
+  background: "transparent",
+  color: colors.textFaint,
+  fontSize: "0.76rem",
+  fontFamily: "inherit",
+  padding: "0.2rem 0.3rem",
+  cursor: "pointer",
+};
+const listingSmallFieldStyle = { flex: "0 1 5.5rem", minWidth: "4.5rem" };
+const listingToolRowStyle = { display: "flex", justifyContent: "flex-end" };
+const addListingStyle = {
+  alignSelf: "flex-start",
+  padding: "0.45rem 0.8rem",
+  borderRadius: "8px",
+  border: `1px dashed ${colors.accentSolid}`,
+  background: "transparent",
+  color: colors.accent,
+  fontSize: "0.8rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  cursor: "pointer",
 };
 const agentMemoStyle = {
   ...input,

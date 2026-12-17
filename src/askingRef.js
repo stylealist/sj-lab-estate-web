@@ -68,3 +68,47 @@ function shortDate(value) {
   const [y, m, d] = String(value).split("-");
   return `${y.slice(2)}.${m}.${d}`;
 }
+
+/**
+ * 기록의 매물 목록(2026-12-17, 한 단지에 매물 여러 개).
+ *
+ * 서버가 `listings` 로 준다(매물 표가 없으면 예전 호가 칸을 한 개로 꾸며 준다). **옛 서버**는
+ * 이 칸이 없으므로 예전 호가 칸으로 한 개를 만든다 — 화면 네 곳(카드 · 비교 창 · 보고서 ·
+ * 기록 창)이 두 가지 꼴을 따로 다루지 않게 여기 한 곳에서 맞춘다.
+ */
+export function listingsOf(review) {
+  if (!review) return [];
+  if (Array.isArray(review.listings)) return review.listings;
+  const one = {};
+  ["asking_price", "asking_pyeong", "agent_nm", "agent_tel", "agent_memo"].forEach((key) => {
+    if (review[key] != null && review[key] !== "") one[key] = review[key];
+  });
+  if (!Object.keys(one).length) return [];
+  Object.keys(review).forEach((key) => {
+    if (key.startsWith("asking_ref_") || key === "asking_gap_pct") one[key] = review[key];
+  });
+  return [one];
+}
+
+/** "101동 12층" 처럼 어느 집인지. 둘 다 없으면 빈 글자. */
+export function listingPlace(listing) {
+  if (!listing) return "";
+  const dong = String(listing.dong || "").trim();
+  const floor = String(listing.floor_info || "").trim();
+  const withUnit = (text, unit) => (text && /^\d+$/.test(text) ? `${text}${unit}` : text);
+  return [withUnit(dong, "동"), withUnit(floor, "층")].filter(Boolean).join(" ");
+}
+
+/**
+ * 비교 창 한 칸에 세울 매물 하나. **대표 평형과 같은 매물 중 가장 싼 것**을 고르고,
+ * 없으면 값을 적은 매물 중 가장 싼 것이다. 매물마다 평형이 달라 아무거나 고르면
+ * 24평 호가가 34평 옆에 서서 싸 보인다.
+ */
+export function pickListing(listings, pyeong) {
+  const priced = (listings || []).filter((l) => Number(l.asking_price) > 0);
+  if (!priced.length) return null;
+  const cheapest = (list) =>
+    list.reduce((a, b) => (Number(b.asking_price) < Number(a.asking_price) ? b : a));
+  const same = pyeong ? priced.filter((l) => Number(l.asking_pyeong) === Number(pyeong)) : [];
+  return cheapest(same.length ? same : priced);
+}
