@@ -283,9 +283,22 @@ function App() {
     네이버지도로 넘기는 버튼만 쓴다(`transitReady` 는 우리 지도에 그릴 수 있는지다).
   */
   const [transitReady, setTransitReady] = useState(false);
+  // 자전거(2026-12-17) — OpenStreetMap 자전거 길이라 TMAP 키가 없어도 쓸 수 있다(`bike_ready`)
+  const [bikeReady, setBikeReady] = useState(false);
   const isDirect = Boolean(visitRoute && visitRoute.kind === "direct");
   const transitActive = Boolean(isDirect && routeMode === "transit" && visitRoute.origin && visitRoute.dest);
-  const roadMode = !roadReady ? "line" : routeMode === "transit" ? (isDirect ? "line" : "walk") : routeMode;
+  const roadMode =
+    routeMode === "bike"
+      ? bikeReady
+        ? "bike"
+        : "line"
+      : !roadReady
+      ? "line"
+      : routeMode === "transit"
+      ? isDirect
+        ? "line"
+        : "walk"
+      : routeMode;
   const roadRoute = useRoadRoute(visitRoute, roadMode);
   const transitRoute = useTransitRoute(visitRoute, transitActive && transitReady);
   // 대중교통 경로 여러 개 중 고른 것 — 길찾기를 새로 열면(`at`) 첫 번째로 돌아간다
@@ -471,6 +484,7 @@ function App() {
       .then((info) => {
         setRoadReady(Boolean(info && info.ready));
         setTransitReady(Boolean(info && info.transit_ready));
+        setBikeReady(Boolean(info && info.bike_ready));
       })
       .catch(() => setRoadReady(false));
   }, []);
@@ -1266,6 +1280,7 @@ function App() {
               left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
               isPhone={isPhone}
               roadReady={roadReady}
+              bikeReady={bikeReady}
               mode={roadMode}
               road={roadRoute}
               onModeChange={setRouteMode}
@@ -1278,7 +1293,8 @@ function App() {
               left={mapOverlayLeft(panelOpen, Boolean(selectedComplex), isPhone)}
               isPhone={isPhone}
               roadReady={roadReady}
-              mode={routeMode === "transit" ? "transit" : roadReady ? routeMode : "line"}
+              bikeReady={bikeReady}
+              mode={routeMode === "transit" ? "transit" : routeMode === "bike" ? roadMode : roadReady ? routeMode : "line"}
               road={roadRoute}
               transitReady={transitReady}
               transit={transitRoute}

@@ -7,8 +7,10 @@ import { formatPlanDate } from "./VisitPlans";
 const MODES = [
   { id: "car", icon: "🚗", label: "차" },
   { id: "walk", icon: "🚶", label: "걷기" },
+  // 자전거(2026-12-17) — 길찾기 카드와 같다. OpenStreetMap 자전거 길이라 TMAP 키와 따로 본다
+  { id: "bike", icon: "🚲", label: "자전거", bike: true },
 ];
-const MODE_VERB = { walk: "걸어서", car: "차로" };
+const MODE_VERB = { walk: "걸어서", car: "차로", bike: "자전거로" };
 
 /**
  * 같은 날 임장 동선 카드(2026-12-16 사용자 요청: "같은 날 동선 짜기").
@@ -31,6 +33,7 @@ export default function RouteCard({
   left,
   isPhone,
   roadReady,
+  bikeReady = false,
   mode = "line",
   road,
   onModeChange,
@@ -103,9 +106,9 @@ export default function RouteCard({
         </button>
       </div>
 
-      {roadReady && many && (
+      {(roadReady || bikeReady) && many && (
         <div style={modeRowStyle} role="group" aria-label="이동 방법">
-          {MODES.map((item) => {
+          {MODES.filter((item) => (item.bike ? bikeReady : roadReady)).map((item) => {
             const on = item.id === mode;
             return (
               <button

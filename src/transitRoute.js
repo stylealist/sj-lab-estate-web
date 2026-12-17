@@ -24,6 +24,23 @@ function linkName(place) {
   return String(name).replace(/[,/]/g, " ").trim() || "지도에서 고른 곳";
 }
 
+/**
+ * 이동 방법에 맞춘 카카오맵 · 네이버지도 길찾기 주소(2026-12-17 사용자 요청: "카카오지도, 네이버지도로 보기도
+ * 조그맣게 항시 있으면 좋겠어"). 대중교통 · 차 · 걷기 · 자전거를 그 방법 그대로 연다. 직선(line)은 대중교통으로 연다.
+ */
+const KAKAO_BY = { transit: "traffic", car: "car", walk: "walk", bike: "bicycle" };
+const NAVER_BY = { transit: "transit", car: "car", walk: "walk", bike: "bicycle" };
+
+export function mapLinks(origin, dest, mode) {
+  if (!origin || !dest) return null;
+  const kakaoEnd = (place) => `${encodeURIComponent(linkName(place))},${fixed(place.lat)},${fixed(place.lon)}`;
+  const naverEnd = (place) => `${fixed(place.lon)},${fixed(place.lat)},${encodeURIComponent(linkName(place))},,`;
+  return {
+    kakao: `https://map.kakao.com/link/by/${KAKAO_BY[mode] || "traffic"}/${kakaoEnd(origin)}/${kakaoEnd(dest)}`,
+    naver: `https://map.naver.com/p/directions/${naverEnd(origin)}/${naverEnd(dest)}/-/${NAVER_BY[mode] || "transit"}`,
+  };
+}
+
 /** 카카오맵 대중교통 길찾기(2026-12-17 실제 브라우저로 확인 — 출발 · 도착이 채워진 결과가 열린다). */
 export function kakaoTransitUrl(origin, dest) {
   if (!origin || !dest) return "";

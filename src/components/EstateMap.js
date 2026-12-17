@@ -28,6 +28,9 @@ import { pinMatchesFilter } from "./PinFilter";
 import { FACILITY_KINDS } from "./FacilityLayers";
 import FacilityStream from "./FacilityStream";
 import { RIDE_COLORS } from "./DirectionsCard";
+
+// 탄 구간 종류 — 기차(train) · 고속버스(express)는 먼 거리 경로에만 나온다(2026-12-17). 모르는 값은 버스 색이다
+const RIDE_KINDS = new Set(["subway", "bus", "train", "express"]);
 import RouteEndIcon, {
   ROUTE_MARKER_ANCHOR,
   ROUTE_MARKER_SIZE,
@@ -1289,14 +1292,14 @@ function EstateMap({
         const shape =
           Array.isArray(ride.shape) && ride.shape.length >= 2 ? ride.shape.map((p) => at(p[0], p[1])) : [board, alight];
         const line = new Feature(new LineString(shape));
-        line.set("route_ride", ride.kind === "subway" ? "subway" : "bus");
+        line.set("route_ride", RIDE_KINDS.has(ride.kind) ? ride.kind : "bus");
         roadFeatures.push(line);
         [
           [board, ride.from_name],
           [alight, ride.to_name],
         ].forEach(([coord, name]) => {
           const station = new Feature(new Point(coord));
-          station.set("route_station", ride.kind === "subway" ? "subway" : "bus");
+          station.set("route_station", RIDE_KINDS.has(ride.kind) ? ride.kind : "bus");
           station.set("station_name", name || "");
           features.push(station);
         });
