@@ -83,6 +83,19 @@
           var data = readStoredToken();
           return data ? data.username : null;
         },
+        // 헤더의 "관리자 / 일반계정" 표시용(2026-12-18). 출입증 안의 qfc_org_admin 을 읽기만 한다 —
+        // 서명을 확인하지 않으므로 화면 표시에만 쓰고 권한 판단에 쓰지 말 것(권한은 서버가 정한다).
+        isOrgAdmin: function () {
+          var data = readStoredToken();
+          if (!data || !data.accessToken) return false;
+          try {
+            var part = data.accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+            while (part.length % 4) part += "=";
+            return JSON.parse(atob(part)).qfc_org_admin === true;
+          } catch (e) {
+            return false;
+          }
+        },
         logout: function () {
           clearStoredToken();
           redirectToLogin(true);
@@ -105,7 +118,7 @@
         접속 기록(2026-12-18): 사이트를 열 때 한 번 sj-lab-admin 의 POST /admin/visits 로 알린다.
         관리자 페이지 "접속 현황" 탭이 이 기록으로 열람 수 · 방문자 수 · 폰 비율을 보여 준다.
         보내는 것은 사이트 이름 · 주소 경로(쿼리 · 해시 없음) · 폰 여부뿐이고, 계정은 출입증으로
-        서버가 확인한 뒤 그날만 쓰는 익명 값으로 바꿔 저장한다. 실패해도 화면에는 영향이 없다.
+        서버가 확인해 아이디와 IP 를 함께 남긴다(관리자만 본다). 실패해도 화면에는 영향이 없다.
         같은 코드가 다섯 사이트(허브 · 지도 · 임장 노트 · API 센터 · 관리자)에 있고 보내는 site 값과
         로컬 주소만 다르다 — 한쪽을 고치면 나머지도 고칠 것.
       */
