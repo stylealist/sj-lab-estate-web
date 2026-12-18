@@ -100,6 +100,8 @@ const COMPLEX_FOCUS_ZOOM = 15;
 
 /** 핀 1회 조회 상한(서버 상한 500과 맞춘다). */
 const PIN_LIMIT = 300;
+// "단지 불러오는 중" 을 띄우기까지 기다리는 시간(ms) — 이보다 빨리 끝나면 띄우지 않는다
+const PIN_LOADING_DELAY_MS = 250;
 
 /*
   주변시설 레이어를 그리기 시작하는 배율 — **아파트 핀과 같은 때 켠다**(2026-11-27 사용자 요청).
@@ -404,6 +406,14 @@ function EstateMap({
   marksRef.current = memberMarks;
   // 핀이 새로 도착한 시각. 거르개 개수를 다시 세는 신호로만 쓴다.
   const [pinLoadedAt, setPinLoadedAt] = useState(0);
+  /*
+    **핀을 받는 중인지**(2026-12-18 사용자 지적: "처음 들어가면 핀이 뜨는 데 3~4초가 걸려
+    아무것도 안 나오는 것처럼 보인다"). 지도는 먼저 그려지는데 핀만 비어 있으면 "이 동네에는
+    단지가 없나" 로 읽힌다. 받는 동안 지도 아래 가운데에 "단지 불러오는 중" 을 띄운다.
+    빠르게 끝나는 조회에서 깜빡이지 않도록 **0.25초가 지나야** 보인다(`pinLoadingShown`).
+  */
+  const [pinLoading, setPinLoading] = useState(false);
+  const [pinLoadingShown, setPinLoadingShown] = useState(false);
   const onSelectComplexRef = useRef(onSelectComplex);
   onSelectComplexRef.current = onSelectComplex;
   const onMapPickRef = useRef(onMapPick);
@@ -938,6 +948,8 @@ function EstateMap({
     보이지 않아야 하는 뷰에서도 즐겨찾기한 단지가 보인다"). 배율이 단계를 정한다는 규칙에
     예외를 두면 그 화면이 무엇을 보여 주는 곳인지가 흐려진다.
   */
+  // 지도가 화면 크기를 한 번이라도 쟀는지 — 재기 전에는 핀을 묻지 않는다(아래 핀 effect)
+  const mapMeasured = Boolean(bbox);
   const pinBboxKey = useMemo(() => {
     if (!bbox || !showsApartmentZoom(zoom)) return "";
     const pad = (bbox[2] - bbox[0]) * 0.25;
@@ -1003,6 +1015,12 @@ function EstateMap({
 
   useEffect(() => {
     if (!fromYm || !toYm) return;
+    /*
+      **지도 크기를 재기 전에는 묻지 않는다**(2026-12-18). 기간을 미리 정하게 되면서 이 effect 가
+      지도 크기보다 먼저 돌아, 줌을 멀리 뺐을 때 쓰는 "준비 상태만 묻기" 가 첫 화면마다 한 번
+      헛되이 나갔다. 크기를 재면(`mapMeasured`) 다시 돈다.
+    */
+    if (!mapMeasured) return;
     // 줌이 멀면 핀을 비우고, 준비 상태만 한 번 물어 본다(화면이 "왜 핀이 없는지" 알리도록)
     const probeOnly = !pinBboxKey;
     const queryBbox = probeOnly ? "13900000,4400000,14600000,4700000" : pinBboxKey;
@@ -1058,6 +1076,8 @@ function EstateMap({
       pinUnmountedRef.current ||
       pinQueryRef.current !== queryKey ||
       pinQueryRetryRef.current !== pinRetry;
+    // 줌이 멀어 준비 상태만 묻는 것은 "핀을 받는 중" 이 아니다(핀을 그리지 않는다)
+    setPinLoading(!probeOnly);
     fetchMapComplexes(propertyType, {
       bbox: queryBbox,
       fromYm,
@@ -1081,6 +1101,7 @@ function EstateMap({
         if (onPinStatus) onPinStatus(geojson);
         pinSourceRef.current.clear();
         pinInFlightRef.current = "";
+        setPinLoading(false);
         /*
           상한에 **잘렸을 때만** 내 단지 목록이 결과를 바꿀 수 있다. 받는 사이에 목록이
           도착했고 잘리기까지 했다면 그때 한 번 더 받는다(다음 번에는 보낸 목록과 같아져 멈춘다).
@@ -1113,6 +1134,7 @@ function EstateMap({
         if (stale()) return;
         pinSourceRef.current.clear();
         pinInFlightRef.current = "";
+        setPinLoading(false);
         pinTruncatedRef.current = false;
         // 실패한 질의는 "받아 둔 것"으로 치지 않는다 — 다음 차례에 다시 부를 수 있게 비운다
         pinQueryRef.current = "";
@@ -1128,7 +1150,17 @@ function EstateMap({
     return undefined;
     // 내 단지 목록이 바뀌면 다시 받을지 위에서 따진다(잘렸을 때만 다시 받는다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry, markedKeys]);
+  }, [propertyType, pinBboxKey, fromYm, toYm, pinRetry, markedKeys, mapMeasured]);
+
+  // 0.25초 넘게 걸릴 때만 "불러오는 중" 을 보인다 — 짧은 조회마다 깜빡이면 오히려 거슬린다
+  useEffect(() => {
+    if (!pinLoading) {
+      setPinLoadingShown(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setPinLoadingShown(true), PIN_LOADING_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [pinLoading]);
 
   // 지도가 내려가면 늦게 온 핀 응답을 버리고 걸어 둔 재시도를 끈다
   useEffect(() => {
@@ -1761,6 +1793,23 @@ function EstateMap({
       </div>
 
       {error && <div style={errorBadgeStyle}>{error}</div>}
+
+      {/*
+        핀을 받는 중 — 지도 아래 가운데. 같은 자리를 쓰는 핀 안내(`pinToast`)가 떠 있으면 숨긴다.
+        핀이 보이지 않는 배율에서는 띄우지 않는다(받을 핀이 없다).
+      */}
+      {pinLoadingShown && !pinToast && showsApartmentZoom(zoom) && (
+        <div style={pinLoadingStyle} role="status" aria-live="polite">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <circle cx="7" cy="7" r="5.5" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
+            <path d="M7 1.5 A5.5 5.5 0 0 1 12.5 7" fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinecap="round">
+              {/* CSS 키프레임을 쓰지 않는 저장소 규칙 — SVG 자체 애니메이션으로 돌린다 */}
+              <animateTransform attributeName="transform" type="rotate" from="0 7 7" to="360 7 7" dur="0.8s" repeatCount="indefinite" />
+            </path>
+          </svg>
+          아파트 단지 불러오는 중
+        </div>
+      )}
 
       {/* 핀 준비 상태 — "핀이 없다"와 "좌표를 아직 못 받았다"는 다른 이야기다 */}
       {pinInfo && !pinInfo.ready && (
@@ -3145,6 +3194,31 @@ const pinNoticeSubStyle = {
  * <p><b>`pointerEvents` 는 상자에만 둔다</b> — 지도 위에 떠 있으므로 상자 밖에서는 지도를
  * 끌 수 있어야 한다. 그래서 그릇을 따로 두지 않고 상자 하나만 띄운다.
  */
+/*
+  "단지 불러오는 중" — 토스트와 같은 **아래 가운데**지만 누를 것이 없는 표시라 지도를 끄는 데
+  걸리지 않게 한다(`pointerEvents: none`). 토스트가 뜨면 이 표시는 숨는다(위 렌더 참고).
+*/
+const pinLoadingStyle = {
+  position: "absolute",
+  bottom: "1.1rem",
+  left: "50%",
+  transform: "translateX(-50%)",
+  display: "flex",
+  alignItems: "center",
+  gap: "0.45rem",
+  padding: "0.42rem 0.85rem",
+  borderRadius: "999px",
+  background: "rgba(27, 49, 89, 0.94)",
+  border: `1px solid ${colors.line}`,
+  color: colors.text,
+  fontSize: "0.8rem",
+  fontWeight: 600,
+  whiteSpace: "nowrap",
+  boxShadow: colors.shadowSoft,
+  pointerEvents: "none",
+  zIndex: 5,
+};
+
 const toastBaseStyle = {
   position: "absolute",
   bottom: "1.1rem",

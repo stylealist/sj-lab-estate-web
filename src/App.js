@@ -74,6 +74,52 @@ function buildMonthOptions(fromYm, toYm) {
   return months.reverse();
 }
 
+/*
+  **기본 기간(최근 12개월)을 `/meta` 를 기다리지 않고 먼저 정한다**(2026-12-18 사용자 지적:
+  "처음 들어가면 핀이 뜨는 데 3~4초가 걸린다").
+
+  지도는 기간이 있어야 핀을 부른다. 종전에는 `/meta` 가 와서 기간이 정해진 **뒤에야** 핀 요청이
+  나가 첫 화면이 왕복 하나를 더 기다렸다(실측: 서버를 막 띄운 직후 0.5초 + 그 뒤 렌더 0.3초).
+  지금은 **마지막으로 본 자료의 끝 달**(이 브라우저에 기억해 둔 값)로, 처음이면 **이번 달**로
+  기간을 먼저 정해 핀을 바로 부르고, `/meta` 가 다른 값을 주면 그때 바꾼다(그 경우만 한 번 더 받는다).
+  같은 규칙(끝 달에서 11개월 앞, 자료 시작 달보다 앞으로 가지 않는다)을 `/meta` 를 받은 뒤에도 쓴다.
+*/
+const DATA_TO_MEMO_KEY = "sjLabEstateDataToYm";
+
+function readRememberedDataTo() {
+  try {
+    const value = window.localStorage.getItem(DATA_TO_MEMO_KEY);
+    return /^\d{6}$/.test(value || "") ? Number(value) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function rememberDataTo(toYm) {
+  try {
+    if (/^\d{6}$/.test(String(toYm))) window.localStorage.setItem(DATA_TO_MEMO_KEY, String(toYm));
+  } catch (error) {
+    // 저장이 막혀 있으면(사생활 보호 모드 등) 다음에도 이번 달로 짐작한다
+  }
+}
+
+function thisMonthYm() {
+  const now = new Date();
+  return now.getFullYear() * 100 + now.getMonth() + 1;
+}
+
+function defaultPeriodFor(toYm, fromLimit) {
+  let year = Math.floor(toYm / 100);
+  let month = (toYm % 100) - 11;
+  while (month < 1) {
+    month += 12;
+    year -= 1;
+  }
+  let from = year * 100 + month;
+  if (fromLimit && from < fromLimit) from = fromLimit;
+  return { from: String(from), to: String(toYm) };
+}
+
 // 화면 전환 — 지도 사이트의 "지도 / 소개 / 저장소 · 문의" 와 같은 구성.
 // 라우터를 쓰지 않는 저장소 규칙이라(openapi-web 과 같음) 상태 하나로 바꿔 그린다.
 /**
@@ -431,8 +477,12 @@ function App() {
     손잡이를 누르면 펼쳐진다. 큰 화면은 종전대로 펼친 채로 연다(둘이 나란히 선다).
   */
   const [panelOpen, setPanelOpen] = useState(() => !readIsPhoneOnce());
-  const [fromYm, setFromYm] = useState("");
-  const [toYm, setToYm] = useState("");
+  // 짐작한 기본 기간 — `/meta` 가 오면 맞춰 고친다(위 `defaultPeriodFor` 주석)
+  const [initialPeriod] = useState(() => defaultPeriodFor(readRememberedDataTo() || thisMonthYm()));
+  const [fromYm, setFromYm] = useState(initialPeriod.from);
+  const [toYm, setToYm] = useState(initialPeriod.to);
+  // 지금 기간이 짐작한 값인지. `/meta` 를 한 번 반영하면 false 가 된다
+  const periodGuessRef = useRef({ provisional: true, ...initialPeriod });
   const [aptNm, setAptNm] = useState("");
 
   const [tradeMonthly, setTradeMonthly] = useState([]);
@@ -665,6 +715,11 @@ function App() {
   useEffect(() => {
     if (status && (!status.ready || !currentType.available)) {
       if (!status.ready) setInitialLoading(false);
+      // 서비스가 준비되지 않았으면 짐작한 기간도 거둔다 — 그대로 두면 지도가 헛된 조회를 계속 보낸다
+      if (periodGuessRef.current.provisional) {
+        setFromYm("");
+        setToYm("");
+      }
       metaLoadedForRef.current = "";
       return;
     }
@@ -690,10 +745,23 @@ function App() {
           return "";
         });
         // 기본 기간은 가장 최근 12개월 — 전 기간을 한 번에 그리면 눈금이 빽빽해진다
+        const guess = periodGuessRef.current;
+        periodGuessRef.current = { provisional: false };
         if (metaData && metaData.trade_to_ym) {
-          const all = buildMonthOptions(metaData.trade_from_ym, metaData.trade_to_ym);
-          setToYm(String(metaData.trade_to_ym));
-          setFromYm(String(all.length > 12 ? all[11] : all[all.length - 1]));
+          const next = defaultPeriodFor(Number(metaData.trade_to_ym), Number(metaData.trade_from_ym) || null);
+          rememberDataTo(metaData.trade_to_ym);
+          if (guess.provisional) {
+            // 짐작이 맞았으면 값이 같아 아무 일도 없다. 그사이 사람이 기간을 바꿨으면 그대로 둔다
+            setToYm((prev) => (prev === guess.to ? next.to : prev));
+            setFromYm((prev) => (prev === guess.from ? next.from : prev));
+          } else {
+            setToYm(next.to);
+            setFromYm(next.from);
+          }
+        } else if (guess.provisional) {
+          // 자료가 없으면 종전처럼 기간을 비운다(짐작한 기간으로 빈 조회를 하지 않게)
+          setToYm("");
+          setFromYm("");
         }
       })
       .catch((error) => {
