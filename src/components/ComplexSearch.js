@@ -141,8 +141,8 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
           type="text"
           value={keyword}
           disabled={disabled}
-          placeholder="단지명 · 주소로 전국 검색"
-          aria-label="단지명이나 주소로 전국 검색"
+          placeholder={propertyType === "offi" ? "오피스텔명 · 주소로 전국 검색" : "단지명 · 주소로 전국 검색"}
+          aria-label={propertyType === "offi" ? "오피스텔명이나 주소로 전국 검색" : "단지명이나 주소로 전국 검색"}
           autoComplete="off"
           style={inputStyle}
           onChange={(event) => {
@@ -183,7 +183,9 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
             <div style={noteStyle}>
               <b style={noteStrongStyle}>{trimmed}</b> 로 찾은 단지가 없습니다.
               <span style={noteHintStyle}>
-                이름 일부(래미안)나 주소(대치동 316 · 삼성로 212)를 넣어 보세요.
+                {propertyType === "offi"
+                  ? "이름 일부(파크하비오)나 주소(문정동 618)를 넣어 보세요."
+                  : "이름 일부(래미안)나 주소(대치동 316 · 삼성로 212)를 넣어 보세요."}
               </span>
             </div>
           )}

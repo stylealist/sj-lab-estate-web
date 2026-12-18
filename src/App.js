@@ -884,6 +884,9 @@ function App() {
   const handleSelectComplexFromSearch = useCallback(
     (complex) => {
       if (!complex) return;
+      if (complex.property_type && (complex.property_type === "apt" || complex.property_type === "offi")) {
+        setPropertyType((prev) => (prev === complex.property_type ? prev : complex.property_type));
+      }
       const nextSgg = complex.sgg_cd ? String(complex.sgg_cd) : "";
       if (nextSgg) {
         const found = regions.find((region) => region.sgg_cd === nextSgg);
@@ -1134,7 +1137,13 @@ function App() {
         activeType={propertyType}
         onSelectType={(id) => {
           // 소개·문의를 보다가 매물 종류를 누르면 지도 화면으로 돌아온다
-          setPropertyType(id);
+          if (id !== propertyType) {
+            setPropertyType(id);
+            setSelectedComplex(null);
+            setComplexAreaM2(null);
+            setComplexKeyword("");
+            setAptNm("");
+          }
           setPage("data");
         }}
         pages={PAGES}

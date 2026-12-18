@@ -395,6 +395,8 @@ function EstateMap({
   rangeRef.current = range;
   const selectedRef = useRef(selectedAptSeq);
   selectedRef.current = selectedAptSeq;
+  const propertyTypeRef = useRef(propertyType);
+  propertyTypeRef.current = propertyType;
   // 거르개는 스타일 함수 안에서 읽는다(스타일 함수는 지도를 만들 때 한 번만 묶인다).
   // 올해는 연식 계산 기준이라 한 번만 구해 둔다.
   const filterRef = useRef(pinFilter);
@@ -481,7 +483,8 @@ function EstateMap({
           selectedRef.current,
           filterRef.current,
           thisYearRef.current,
-          marksRef.current
+          marksRef.current,
+          propertyTypeRef.current
         ),
       declutter: true,
       zIndex: 10,
@@ -1175,10 +1178,10 @@ function EstateMap({
     };
   }, []);
 
-  // 고른 단지가 바뀌면 핀 강조를 다시 그린다
+  // 고른 단지나 매물 종류가 바뀌면 핀 모양을 다시 그린다
   useEffect(() => {
     pinSourceRef.current.changed();
-  }, [selectedAptSeq]);
+  }, [selectedAptSeq, propertyType]);
 
   // 관심·메모가 바뀌면(담기·빼기·메모 저장) 그 단지 말풍선의 표시가 바로 따라 바뀐다
   useEffect(() => {
@@ -2506,6 +2509,25 @@ function buildingGlyph(cx, cy, fg, bg) {
 }
 
 /**
+ * 말풍선 안의 오피스텔 글리프(고층 타워 빌딩). 아파트 2동 실루엣과 한눈에 구분되도록
+ * 세로로 솟은 단일 타워(상단 옥탑 + 2×3 창문 격자)로 그린다.
+ */
+function officetelGlyph(cx, cy, fg, bg) {
+  const x = cx - 4;
+  const y = cy - 6;
+  return (
+    `<rect x="${x + 2.4}" y="${y}" width="3.2" height="1.6" rx="0.5" fill="${fg}"/>` +
+    `<rect x="${x}" y="${y + 1.4}" width="8" height="10.6" rx="1" fill="${fg}"/>` +
+    `<rect x="${x + 1.6}" y="${y + 3.1}" width="1.7" height="1.5" fill="${bg}"/>` +
+    `<rect x="${x + 4.7}" y="${y + 3.1}" width="1.7" height="1.5" fill="${bg}"/>` +
+    `<rect x="${x + 1.6}" y="${y + 5.7}" width="1.7" height="1.5" fill="${bg}"/>` +
+    `<rect x="${x + 4.7}" y="${y + 5.7}" width="1.7" height="1.5" fill="${bg}"/>` +
+    `<rect x="${x + 1.6}" y="${y + 8.3}" width="1.7" height="1.5" fill="${bg}"/>` +
+    `<rect x="${x + 4.7}" y="${y + 8.3}" width="1.7" height="1.5" fill="${bg}"/>`
+  );
+}
+
+/**
  * 단지 마커 — 호갱노노처럼 <b>아이콘이 달린 말풍선</b>을 SVG 로 그려 쓴다.
  *
  * <p>예전에는 점(CircleStyle) 위에 글자를 얹었다. 글자 배경(`backgroundFill`)은 **각진 네모**라
@@ -2517,7 +2539,7 @@ function buildingGlyph(cx, cy, fg, bg) {
  */
 const markerCache = new Map();
 
-function markerIcon(label, selected, mark) {
+function markerIcon(label, selected, mark, isOffi = false) {
   // 전월세만 있는 단지는 같은 모양에 **색만 청록**으로 둔다(2026-11-24) — 모양까지 바꾸면
   // "다른 종류의 지점"으로 보이고, 색이 같으면 보증금을 매매가로 읽는다.
   const rent = Boolean(label.rent);
@@ -2537,8 +2559,8 @@ function markerIcon(label, selected, mark) {
   */
   const reviewScore = mark && mark.review !== null && mark.review !== undefined ? mark.review : null;
   const reviewText = reviewScore === null ? "" : reviewScore > 0 ? `★${reviewScore.toFixed(1)}` : "★";
-  // **내 표시도 캐시 키에 넣어야 한다** — 넣지 않으면 담은 뒤에도 옛 말풍선이 그대로 쓰인다
-  const key = `${selected ? "S" : rent ? "R" : "N"}${markFav ? "F" : ""}${markNote ? "M" : ""}${markHit ? "H" : ""}${reviewText}|${label.top}|${label.main}`;
+  // **내 표시·매물 종류도 캐시 키에 넣어야 한다** — 넣지 않으면 전환 뒤에도 옛 말풍선이 그대로 쓰인다
+  const key = `${isOffi ? "O:" : "A:"}${selected ? "S" : rent ? "R" : "N"}${markFav ? "F" : ""}${markNote ? "M" : ""}${markHit ? "H" : ""}${reviewText}|${label.top}|${label.main}`;
   const cached = markerCache.get(key);
   if (cached) return cached;
 
@@ -2558,38 +2580,32 @@ function markerIcon(label, selected, mark) {
   const reviewWidth = reviewText ? Math.ceil(measureLabel(reviewText, MARKER_REVIEW_SIZE, 700)) + 6 : 0;
   const width = textX + textWidth + (tailMark ? 17 : 0) + reviewWidth + 11;
   const height = bodyHeight + tailHeight;
-  // **말풍선도 화면과 같은 딥 네이비다**(2026-11-24 사용자 요청). 종전에는 흰 말풍선이어서
-  // 화면 톤을 어둡게 바꾼 뒤 지도만 하얗게 떠 보였다. 밝은 배경 지도 위에서는 어두운 말풍선이
-  // 오히려 대비가 커서 더 잘 읽힌다(흰 말풍선은 흰 건물·도로와 섞인다).
-  //
-  // **투명도를 주지 말 것** — 말풍선이 겹칠 때 아래 것이 비쳐 숫자가 두 겹으로 읽힌다.
-  // 그래서 `theme.js` 의 반투명 토큰을 쓰지 않고 여기서 **단색**으로 둔다.
-  const body = selected ? "#1d4ed8" : colors.markerBody;
+  // **말풍선도 화면과 같은 딥 네이비다**(2026-11-24 사용자 요청).
+  // 오피스텔은 아파트(파랑 #1d4ed8 / #2563eb)와 구분되도록 보라(#6d28d9 / #7c3aed)와
+  // 둥근 사각 배지 + 타워 아이콘을 쓴다.
+  const body = selected ? (isOffi ? "#6d28d9" : "#1d4ed8") : colors.markerBody;
   const textColor = selected ? "#ffffff" : colors.markerText;
-  const topColor = selected ? "rgba(255,255,255,0.88)" : rent ? "#5eead4" : colors.markerTop;
+  const topColor = selected
+    ? "rgba(255,255,255,0.88)"
+    : rent
+      ? "#5eead4"
+      : isOffi
+        ? "#c4b5fd"
+        : colors.markerTop;
 
-  /*
-    **내 단지는 말풍선 전체로 보인다**(2026-11-25 사용자 지적: "작아서 보기 힘들다").
-
-    처음에는 글자 뒤에 12px 짜리 별·메모지를 붙였는데, 한 화면에 300개가 뜨는 말풍선 안에서
-    그만한 그림은 **글자의 일부처럼 읽혀** 찾아낼 수가 없었다. 그래서 작은 표시를 키우는 대신
-    **테두리와 왼쪽 배지(색과 그림)를 통째로 바꾼다** — 색이 다른 말풍선은 훑기만 해도 보인다.
-
-      관심        : 노란 테두리(두껍게) + 노란 배지에 ★
-      메모만      : 하늘색 테두리 + 하늘색 배지에 메모지
-      관심 + 메모 : 관심 모양(노랑 ★) + 글자 뒤에 메모지 하나
-
-    고른 단지(selected)는 종전대로 파란 말풍선이다 — "지금 보고 있는 것" 이 먼저다.
-  */
   const border = selected
-    ? "#93b4f0"
+    ? isOffi
+      ? "#c4b5fd"
+      : "#93b4f0"
     : markFav
       ? "#fbbf24"
       : markNote
         ? "#93c5fd"
         : rent
           ? "#2dd4bf"
-          : colors.markerBorder;
+          : isOffi
+            ? "#8b5cf6"
+            : colors.markerBorder;
   // 내 단지는 테두리를 두껍게 — 색만 바꾸면 1px 선이라 멀리서 티가 나지 않는다
   const strokeWidth = !selected && (markFav || markNote) ? 2 : 1;
   const badge = selected
@@ -2600,9 +2616,19 @@ function markerIcon(label, selected, mark) {
         ? "#93c5fd"
         : rent
           ? "#2dd4bf"
-          : "#2563eb";
+          : isOffi
+            ? "#7c3aed"
+            : "#2563eb";
   // 아이콘(건물·별·메모지)은 배지 색 위에 올라가므로 **배지와 반대 밝기**여야 보인다
-  const glyph = selected ? "#1d4ed8" : rent ? "#0b1f1c" : markFav || markNote ? "#1b2f52" : "#ffffff";
+  const glyph = selected
+    ? isOffi
+      ? "#6d28d9"
+      : "#1d4ed8"
+    : rent
+      ? "#0b1f1c"
+      : markFav || markNote
+        ? "#1b2f52"
+        : "#ffffff";
   const cx = width / 2;
   const cy = bodyHeight / 2;
   // 두 줄이면 위(평형)·아래(금액)로 나눠 적고, 한 줄이면 가운데에 적는다
@@ -2613,7 +2639,13 @@ function markerIcon(label, selected, mark) {
     ? starGlyph(badgeCx, cy, glyph)
     : markNote
       ? noteGlyph(badgeCx, cy, glyph, badge)
-      : buildingGlyph(badgeCx, cy, glyph, badge);
+      : isOffi
+        ? officetelGlyph(badgeCx, cy, glyph, badge)
+        : buildingGlyph(badgeCx, cy, glyph, badge);
+  const badgeShape = isOffi
+    ? `<rect x="${badgeCx - badgeRadius}" y="${cy - badgeRadius}" width="${badgeRadius * 2}"` +
+      ` height="${badgeRadius * 2}" rx="5" fill="${badge}"/>`
+    : `<circle cx="${badgeCx}" cy="${cy}" r="${badgeRadius}" fill="${badge}"/>`;
 
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
@@ -2621,9 +2653,9 @@ function markerIcon(label, selected, mark) {
     `<polygon points="${cx - 6},${bodyHeight - 3} ${cx + 6},${bodyHeight - 3} ${cx},${height - 0.5}"` +
     ` fill="${body}" stroke="${border}" stroke-width="${strokeWidth}"/>` +
     `<rect x="${strokeWidth / 2}" y="${strokeWidth / 2}" width="${width - strokeWidth}"` +
-    ` height="${bodyHeight - strokeWidth}" rx="${twoLines ? 12 : (bodyHeight - strokeWidth) / 2}"` +
+    ` height="${bodyHeight - strokeWidth}" rx="${twoLines ? (isOffi ? 9 : 12) : (bodyHeight - strokeWidth) / 2}"` +
     ` fill="${body}" stroke="${border}" stroke-width="${strokeWidth}"/>` +
-    `<circle cx="${badgeCx}" cy="${cy}" r="${badgeRadius}" fill="${badge}"/>` +
+    badgeShape +
     badgeGlyph +
     (twoLines
       ? `<text x="${textX}" y="${topBaseline}" font-family="${MARKER_FONT_FAMILY}"` +
@@ -2730,12 +2762,13 @@ function facilityStyle(feature) {
  * 핀 하나의 모양. <b>조건에 맞지 않으면 `null` 을 돌려 아예 그리지 않는다</b> — 핀을 지웠다
  * 다시 받으면 지도가 멈칫거리고, 안 그린 핀은 클릭 판정에도 걸리지 않아 이 방법이 안전하다.
  */
-function pinStyle(feature, selectedAptSeq, filter, thisYear, marks) {
+function pinStyle(feature, selectedAptSeq, filter, thisYear, marks, propertyType) {
   const isSelected = feature.get("apt_seq") === selectedAptSeq;
   // 고른 단지는 조건과 무관하게 남긴다 — 보고 있던 단지가 조건을 켜는 순간 사라지면
   // 왼쪽 상세 패널만 남아 "어디 것인지" 알 수 없다.
   if (!isSelected && !pinMatchesFilter(feature.getProperties(), filter, thisYear, marks)) return null;
   const aptSeq = feature.get("apt_seq");
+  const isOffi = propertyType === "offi" || /-O/.test(String(aptSeq || ""));
   const mark = marks
     ? {
         fav: Boolean(marks.favorites[aptSeq]),
@@ -2756,7 +2789,7 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks) {
       }
     : null;
   return new Style({
-    image: markerIcon(pinLabel(feature), isSelected, mark),
+    image: markerIcon(pinLabel(feature), isSelected, mark, isOffi),
     // 고른 단지는 다른 말풍선에 밀려 사라지지 않게 위로 올린다.
     // **내 단지(관심·메모)도 한 단 올린다**(2026-11-25) — 빽빽한 동네에서 다른 말풍선에
     // 덮여 버리면 아무리 눈에 띄게 그려도 보이지 않는다.

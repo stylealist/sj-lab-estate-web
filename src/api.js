@@ -109,8 +109,8 @@ export const PROPERTY_TYPES = [
   {
     id: "offi",
     label: "오피스텔",
-    available: false,
-    description: "오피스텔 매매·전월세 실거래입니다. 수집과 화면을 준비하고 있습니다.",
+    available: true,
+    description: "오피스텔 매매·전월세 실거래입니다.",
     apiHint: "오피스텔 실거래 API",
   },
   {
