@@ -61,6 +61,13 @@ module.exports = {
     // 조회 서버(sj-lab-estate)를 따로 띄워 바로 확인할 때는 대상을 그 포트로 바꾼다.
     //   ESTATE_PROXY_TARGET=http://localhost:8120 npm start
     proxy: {
+      // 접속 기록(2026-12-18) — 로그인 확인 코드가 사이트를 열 때 한 번 보낸다. POST 라 Origin 을 떼야
+      // 게이트웨이 CORS(4100 · 4200 없음)에 걸리지 않는다.
+      "/admin/visits": {
+        target: "http://localhost:8100",
+        changeOrigin: true,
+        onProxyReq: (proxyReq) => proxyReq.removeHeader("origin"),
+      },
       "/estate": {
         target: process.env.ESTATE_PROXY_TARGET || "http://localhost:8100",
         changeOrigin: true,
