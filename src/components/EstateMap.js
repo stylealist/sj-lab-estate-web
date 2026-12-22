@@ -1490,6 +1490,26 @@ function EstateMap({
   }, []);
 
   const levelLabel = level === "sido" ? "시 · 도" : level === "sgg" ? "시 · 군 · 구" : "읍 · 면 · 동";
+  const pinLoadingLabel =
+    propertyType === "offi"
+      ? "오피스텔 불러오는 중"
+      : propertyType === "villa"
+        ? "빌라 · 다가구 불러오는 중"
+        : propertyType === "rh"
+          ? "빌라 · 연립 불러오는 중"
+          : propertyType === "sh"
+            ? "단독 · 다가구 불러오는 중"
+            : "아파트 단지 불러오는 중";
+  const pinHiddenTitle =
+    propertyType === "offi"
+      ? "이 배율에서는 오피스텔이 보이지 않습니다"
+      : propertyType === "villa"
+        ? "이 배율에서는 빌라 · 다가구가 보이지 않습니다"
+        : propertyType === "rh"
+          ? "이 배율에서는 빌라 · 연립이 보이지 않습니다"
+          : propertyType === "sh"
+            ? "이 배율에서는 단독 · 다가구가 보이지 않습니다"
+            : "이 배율에서는 아파트가 보이지 않습니다";
   const pinViewLabel =
     propertyType === "offi"
       ? "오피스텔 보기"
@@ -1823,7 +1843,7 @@ function EstateMap({
               <animateTransform attributeName="transform" type="rotate" from="0 7 7" to="360 7 7" dur="0.8s" repeatCount="indefinite" />
             </path>
           </svg>
-          아파트 단지 불러오는 중
+          {pinLoadingLabel}
         </div>
       )}
 
@@ -1860,11 +1880,11 @@ function EstateMap({
             {"\u{1F4CD}"}
           </span>
           <span style={toastTextStyle}>
-            <strong style={toastTitleStyle}>이 배율에서는 아파트가 보이지 않습니다</strong>
+            <strong style={toastTitleStyle}>{pinHiddenTitle}</strong>
             지금은 <b>{levelLabel}</b> 범위입니다 — 지역별 시세는 왼쪽에서 볼 수 있습니다.
           </span>
           <button type="button" style={toastActionStyle} onClick={zoomToPins}>
-            아파트 보기
+            {pinViewLabel}
           </button>
           <button type="button" style={toastCloseStyle} onClick={dismissPinToast} aria-label="닫기">
             ✕
