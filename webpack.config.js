@@ -68,6 +68,11 @@ module.exports = {
         changeOrigin: true,
         onProxyReq: (proxyReq) => proxyReq.removeHeader("origin"),
       },
+      // 공지(2026-12-22) — 로그인 확인 코드가 사이트를 열 때 받아 화면 아래쪽에 띄운다. GET 이라 Origin 이 붙지 않는다.
+      "/admin/notices": {
+        target: "http://localhost:8100",
+        changeOrigin: true,
+      },
       "/estate": {
         target: process.env.ESTATE_PROXY_TARGET || "http://localhost:8100",
         changeOrigin: true,
