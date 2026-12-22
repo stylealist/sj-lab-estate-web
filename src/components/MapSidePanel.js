@@ -5,7 +5,7 @@ import TrendChart from "./TrendChart";
 import TradeTable from "./TradeTable";
 import RankingList from "./RankingList";
 import { chip, chipOn, colors, input } from "../theme";
-import { formatCount, formatManwon, formatYmLong } from "../api";
+import { VILLA_SUBTYPES, formatCount, formatManwon, formatYmLong } from "../api";
 import useIsPhone from "../useIsPhone";
 
 /**
@@ -22,6 +22,10 @@ import useIsPhone from "../useIsPhone";
 function MapSidePanel({
   open,
   onToggle,
+  propertyType,
+  villaMode,
+  villaScope,
+  onChangeVillaScope,
   regionName,
   level,
   tab,
@@ -179,6 +183,24 @@ function MapSidePanel({
             tone="dark"
           />
         </div>
+        {villaMode && onChangeVillaScope && (
+          <div style={subtypeRowStyle} role="group" aria-label="빌라·다가구 구분">
+            {VILLA_SUBTYPES.map((item) => {
+              const active = villaScope === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  style={active ? subtypeChipOnStyle : subtypeChipStyle}
+                  onClick={() => onChangeVillaScope(item.id)}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div style={tabRowStyle} role="tablist" aria-label="패널 보기">
@@ -204,7 +226,17 @@ function MapSidePanel({
               type="text"
               style={inputStyle}
               value={complexKeyword}
-              placeholder="단지명으로 찾기 (예: 은마)"
+              placeholder={
+                propertyType === "offi"
+                  ? "오피스텔명으로 찾기"
+                  : propertyType === "villa"
+                    ? "빌라명 · 동 이름으로 찾기"
+                    : propertyType === "rh"
+                      ? "빌라명으로 찾기"
+                      : propertyType === "sh"
+                        ? "동 이름으로 찾기 (예: 역삼동)"
+                        : "단지명으로 찾기 (예: 은마)"
+              }
               onChange={(e) => onChangeComplexKeyword(e.target.value)}
             />
             {pinInfo && !pinInfo.ready && (
@@ -249,6 +281,11 @@ function MapSidePanel({
 
         {tab === "trade" && (
           <>
+            {propertyType === "sh" && (
+              <p style={hintStyle}>
+                단독·다가구는 면적이 연면적 기준이며, 지도에는 법정동 대표 핀으로 표시됩니다.
+              </p>
+            )}
             <h3 style={blockTitleStyle}>매매 월별 추세</h3>
             <TrendChart items={tradeMonthly} lineKey="avg_amount" lineLabel="평균 거래가" />
             <h3 style={blockTitleStyle}>최근 거래</h3>
@@ -707,4 +744,26 @@ const compositionValueStyle = {
   textAlign: "right",
   lineHeight: 1.5,
   fontVariantNumeric: "tabular-nums",
+};
+
+const subtypeRowStyle = {
+  display: "flex",
+  gap: "0.35rem",
+  marginTop: "0.45rem",
+};
+
+const subtypeChipStyle = {
+  ...chip,
+  flex: 1,
+  padding: "0.3rem 0.4rem",
+  fontSize: "0.78rem",
+  textAlign: "center",
+};
+
+const subtypeChipOnStyle = {
+  ...chipOn,
+  flex: 1,
+  padding: "0.3rem 0.4rem",
+  fontSize: "0.78rem",
+  textAlign: "center",
 };

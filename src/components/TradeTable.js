@@ -47,7 +47,7 @@ function TradeTable({ items, loading }) {
                   {row.exclu_use_ar}㎡
                   {pyeong ? <div style={subTextStyle}>{pyeong}평</div> : null}
                 </td>
-                <td style={numTdStyle}>{row.floor}</td>
+                <td style={numTdStyle}>{row.floor != null && row.floor !== "" ? row.floor : "-"}</td>
                 <td style={{ ...numTdStyle, fontWeight: 600, color: colors.accent }}>
                   {formatManwon(row.deal_amount)}
                 </td>

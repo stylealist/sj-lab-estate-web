@@ -116,11 +116,16 @@ export const PROPERTY_TYPES = [
   {
     id: "villa",
     label: "빌라 · 다가구",
-    available: false,
-    description:
-      "연립·다세대(빌라)와 단독·다가구 실거래입니다. 두 종류는 원천 API가 서로 달라 함께 준비하고 있습니다.",
+    available: true,
+    description: "연립·다세대(빌라)와 단독·다가구 매매·전월세 실거래를 한곳에서 봅니다.",
     apiHint: "연립다세대·단독다가구 실거래 API",
   },
+];
+
+export const VILLA_SUBTYPES = [
+  { id: "villa", label: "전체" },
+  { id: "rh", label: "빌라 · 연립" },
+  { id: "sh", label: "단독 · 다가구" },
 ];
 
 export function findPropertyType(id) {

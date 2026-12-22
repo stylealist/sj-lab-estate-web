@@ -141,8 +141,28 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
           type="text"
           value={keyword}
           disabled={disabled}
-          placeholder={propertyType === "offi" ? "오피스텔명 · 주소로 전국 검색" : "단지명 · 주소로 전국 검색"}
-          aria-label={propertyType === "offi" ? "오피스텔명이나 주소로 전국 검색" : "단지명이나 주소로 전국 검색"}
+          placeholder={
+            propertyType === "offi"
+              ? "오피스텔명 · 주소로 전국 검색"
+              : propertyType === "villa"
+                ? "빌라명 · 동 · 주소로 전국 검색"
+                : propertyType === "rh"
+                  ? "빌라명 · 주소로 전국 검색"
+                  : propertyType === "sh"
+                    ? "동 이름으로 단독·다가구 검색"
+                    : "단지명 · 주소로 전국 검색"
+          }
+          aria-label={
+            propertyType === "offi"
+              ? "오피스텔명이나 주소로 전국 검색"
+              : propertyType === "villa"
+                ? "빌라명이나 동 이름으로 전국 검색"
+                : propertyType === "rh"
+                  ? "빌라명이나 주소로 전국 검색"
+                  : propertyType === "sh"
+                    ? "동 이름으로 단독·다가구 검색"
+                    : "단지명이나 주소로 전국 검색"
+          }
           autoComplete="off"
           style={inputStyle}
           onChange={(event) => {
@@ -185,7 +205,13 @@ function ComplexSearch({ propertyType, onSelect, disabled }) {
               <span style={noteHintStyle}>
                 {propertyType === "offi"
                   ? "이름 일부(파크하비오)나 주소(문정동 618)를 넣어 보세요."
-                  : "이름 일부(래미안)나 주소(대치동 316 · 삼성로 212)를 넣어 보세요."}
+                  : propertyType === "villa"
+                    ? "빌라명(현대빌라)이나 동 이름(역삼동 · 논현동 단독)을 넣어 보세요."
+                    : propertyType === "rh"
+                      ? "이름 일부(현대빌라)나 주소(역삼동 618)를 넣어 보세요."
+                      : propertyType === "sh"
+                        ? "법정동 이름(역삼동 · 논현동)을 넣어 보세요."
+                        : "이름 일부(래미안)나 주소(대치동 316 · 삼성로 212)를 넣어 보세요."}
               </span>
             </div>
           )}

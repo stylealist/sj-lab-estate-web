@@ -760,10 +760,12 @@ function EstateMap({
     // **경계 자체는 계속 받아 둔다 — 받는 것까지 멈추지 말 것.**
     // ① 지도 중심이 어느 지역 안인지 판단한다(서버에 역지오코딩을 묻지 않는 구조다)
     // ② 패널에서 지역을 고르면 그 자리로 지도를 옮긴다(focusRequest)
+    // 모든 매물 종류에서 행정구역 경계 폴리곤은 숨기고 핀 중심으로 보여 준다
+    // (논현동·삼성동 같은 법정동 바운더리가 지도를 덮지 않도록 항상 비표시).
     layers.sido.setVisible(false);
     layers.sgg.setVisible(false);
     layers.emd.setVisible(false);
-  }, [level, zoom]);
+  }, [level, zoom, propertyType]);
 
   // 지금 보고 있는 지역을 바깥(패널)에 알린다
   useEffect(() => {
@@ -1129,7 +1131,8 @@ function EstateMap({
         // 핀이 새로 들어왔으니 거르개 개수도 다시 센다(지도를 옮길 때마다 바뀐다)
         setPinLoadedAt(Date.now());
         // 준비 안 됐다고 오면 **몇 번 더 물어본다** — 서버가 돌아오면 저절로 핀이 뜬다
-        if (!geojson.coordinates_ready && pinRetry < PIN_RETRY_MAX) {
+        // (단독·다가구처럼 개별 핀을 제공하지 않는 종류 UNSUPPORTED 는 재시도하지 않는다)
+        if (!geojson.coordinates_ready && geojson.reason !== "UNSUPPORTED" && pinRetry < PIN_RETRY_MAX) {
           retryTimerRef.current = setTimeout(() => setPinRetry((prev) => prev + 1), PIN_RETRY_MS);
         }
       })
@@ -1487,7 +1490,17 @@ function EstateMap({
   }, []);
 
   const levelLabel = level === "sido" ? "시 · 도" : level === "sgg" ? "시 · 군 · 구" : "읍 · 면 · 동";
-  const levelText = showsApartmentZoom(zoom) ? "아파트 보기" : `${levelLabel} 범위`;
+  const pinViewLabel =
+    propertyType === "offi"
+      ? "오피스텔 보기"
+      : propertyType === "villa"
+        ? "빌라 · 다가구 보기"
+        : propertyType === "rh"
+          ? "빌라 보기"
+          : propertyType === "sh"
+            ? "단독 · 다가구 보기"
+            : "아파트 보기";
+  const levelText = showsApartmentZoom(zoom) ? pinViewLabel : `${levelLabel} 범위`;
 
   /*
     단계가 **바뀐 순간**에만 위 가운데로 띄우고 스스로 사라진다.
@@ -1815,9 +1828,15 @@ function EstateMap({
       )}
 
       {/* 핀 준비 상태 — "핀이 없다"와 "좌표를 아직 못 받았다"는 다른 이야기다 */}
-      {pinInfo && !pinInfo.ready && (
+      {pinInfo && !pinInfo.ready && pinInfo.reason !== "UNSUPPORTED" && (
         <div style={pinNoticeStyle}>
-          <strong style={{ display: "block", marginBottom: "0.15rem" }}>아파트 핀 준비 중</strong>
+          <strong style={{ display: "block", marginBottom: "0.15rem" }}>
+            {propertyType === "offi"
+              ? "오피스텔 핀 준비 중"
+              : propertyType === "villa" || propertyType === "rh" || propertyType === "sh"
+                ? "빌라 · 다가구 핀 준비 중"
+                : "아파트 핀 준비 중"}
+          </strong>
           {pinInfo.reason === "NO_TABLE"
             ? "단지 좌표 표를 만들면 수집이 시작됩니다."
             : `좌표 받은 단지 ${formatCount(pinInfo.geocoded)} / ${formatCount(pinInfo.total)}개`}
@@ -2230,8 +2249,11 @@ function boundaryStyle(feature) {
  * 않는다. 평형이 없는(거래가 없는) 단지는 금액만, 금액도 없으면 단지 이름을 적는다.
  */
 function pinLabel(feature) {
+  const aptSeq = String(feature.get("apt_seq") || "");
+  const isSh = /-S/.test(aptSeq);
   const pyeong = Number(feature.get("main_pyeong"));
   const pyeongText = Number.isFinite(pyeong) && pyeong > 0 ? `${pyeong}평` : "";
+  const umdNm = feature.get("umd_nm") || "";
 
   // **매매가 없는 단지는 전월세 금액을 적는다**(2026-11-24). 윗줄에 "전세"/"월세"를 함께 적고
   // 말풍선 색도 달리한다(`rent: true`) — 같은 모양·같은 색에 숫자만 다르면 매매가로 읽힌다.
@@ -2242,7 +2264,9 @@ function pinLabel(feature) {
       const jeonse = !(monthly > 0);
       return {
         // 월세는 "보증금/월세"로 붙여 적는다 — 보증금만 적으면 월세 단지가 싸 보인다
-        top: [pyeongText, jeonse ? "전세" : "월세"].filter(Boolean).join(" "),
+        top: isSh
+          ? [umdNm, "단독·다가구", jeonse ? "전세" : "월세"].filter(Boolean).join(" ")
+          : [pyeongText, jeonse ? "전세" : "월세"].filter(Boolean).join(" "),
         main: jeonse
           ? formatManwonShort(deposit)
           : `${deposit > 0 ? formatManwonShort(deposit) : "0"}/${Math.round(monthly).toLocaleString()}`,
@@ -2252,10 +2276,13 @@ function pinLabel(feature) {
     return { top: "", main: feature.get("apt_nm") || "", rent: true };
   }
 
-  const amount = Number(feature.get("main_avg_amount")) || Number(feature.get("avg_amount"));
+  // 단독·다가구(-S)는 법정동 대표 핀이므로 윗줄에 동 이름·구분을, 아래줄에 동 전체 평균 매매가를 적는다.
+  const amount = isSh
+    ? Number(feature.get("avg_amount")) || Number(feature.get("main_avg_amount"))
+    : Number(feature.get("main_avg_amount")) || Number(feature.get("avg_amount"));
   const price = amount > 0 ? formatManwonShort(amount) : "";
   if (price) {
-    return { top: pyeongText, main: price };
+    return { top: isSh ? [umdNm, "단독·다가구"].filter(Boolean).join(" ") : pyeongText, main: price };
   }
   return { top: "", main: feature.get("apt_nm") || "" };
 }
@@ -2528,6 +2555,37 @@ function officetelGlyph(cx, cy, fg, bg) {
 }
 
 /**
+ * 말풍선 안의 빌라(연립·다세대) 글리프(박공지붕 저층 주택). 아파트 2동 실루엣·오피스텔 고층 타워와
+ * 한눈에 구분되도록 삼각 지붕 + 창문 2개 + 현관문으로 그린다.
+ */
+function villaGlyph(cx, cy, fg, bg) {
+  const x = cx - 5.5;
+  const y = cy - 5.5;
+  return (
+    `<path d="M${cx} ${y} L${x + 11} ${y + 4.8} L${x + 9.4} ${y + 4.8} L${x + 9.4} ${y + 11}` +
+    ` L${x + 1.6} ${y + 11} L${x + 1.6} ${y + 4.8} L${x} ${y + 4.8} Z" fill="${fg}"/>` +
+    `<rect x="${x + 2.9}" y="${y + 5.7}" width="2" height="1.8" rx="0.3" fill="${bg}"/>` +
+    `<rect x="${x + 6.1}" y="${y + 5.7}" width="2" height="1.8" rx="0.3" fill="${bg}"/>` +
+    `<rect x="${x + 4.6}" y="${y + 8.3}" width="1.8" height="2.7" fill="${bg}"/>`
+  );
+}
+
+/**
+ * 말풍선 안의 단독·다가구 글리프(굴뚝 달린 단독주택). 빌라(에메랄드)와 구분되도록
+ * 따뜻한 앰버 배지 위에 굴뚝 + 넓은 단층 지붕으로 그린다.
+ */
+function houseGlyph(cx, cy, fg, bg) {
+  const x = cx - 5.5;
+  const y = cy - 5.5;
+  return (
+    `<rect x="${x + 7.2}" y="${y + 0.6}" width="1.8" height="3.2" rx="0.3" fill="${fg}"/>` +
+    `<path d="M${cx} ${y + 0.4} L${x + 11} ${y + 5.2} L${x + 9.3} ${y + 5.2} L${x + 9.3} ${y + 11}` +
+    ` L${x + 1.7} ${y + 11} L${x + 1.7} ${y + 5.2} L${x} ${y + 5.2} Z" fill="${fg}"/>` +
+    `<rect x="${x + 3.7}" y="${y + 6.3}" width="3.6" height="2.6" rx="0.4" fill="${bg}"/>`
+  );
+}
+
+/**
  * 단지 마커 — 호갱노노처럼 <b>아이콘이 달린 말풍선</b>을 SVG 로 그려 쓴다.
  *
  * <p>예전에는 점(CircleStyle) 위에 글자를 얹었다. 글자 배경(`backgroundFill`)은 **각진 네모**라
@@ -2539,7 +2597,10 @@ function officetelGlyph(cx, cy, fg, bg) {
  */
 const markerCache = new Map();
 
-function markerIcon(label, selected, mark, isOffi = false) {
+function markerIcon(label, selected, mark, kind = "apt") {
+  const isOffi = kind === "offi";
+  const isRh = kind === "rh";
+  const isSh = kind === "sh";
   // 전월세만 있는 단지는 같은 모양에 **색만 청록**으로 둔다(2026-11-24) — 모양까지 바꾸면
   // "다른 종류의 지점"으로 보이고, 색이 같으면 보증금을 매매가로 읽는다.
   const rent = Boolean(label.rent);
@@ -2560,7 +2621,8 @@ function markerIcon(label, selected, mark, isOffi = false) {
   const reviewScore = mark && mark.review !== null && mark.review !== undefined ? mark.review : null;
   const reviewText = reviewScore === null ? "" : reviewScore > 0 ? `★${reviewScore.toFixed(1)}` : "★";
   // **내 표시·매물 종류도 캐시 키에 넣어야 한다** — 넣지 않으면 전환 뒤에도 옛 말풍선이 그대로 쓰인다
-  const key = `${isOffi ? "O:" : "A:"}${selected ? "S" : rent ? "R" : "N"}${markFav ? "F" : ""}${markNote ? "M" : ""}${markHit ? "H" : ""}${reviewText}|${label.top}|${label.main}`;
+  const kindPrefix = isOffi ? "O:" : isRh ? "R:" : isSh ? "S:" : "A:";
+  const key = `${kindPrefix}${selected ? "S" : rent ? "R" : "N"}${markFav ? "F" : ""}${markNote ? "M" : ""}${markHit ? "H" : ""}${reviewText}|${label.top}|${label.main}`;
   const cached = markerCache.get(key);
   if (cached) return cached;
 
@@ -2581,9 +2643,19 @@ function markerIcon(label, selected, mark, isOffi = false) {
   const width = textX + textWidth + (tailMark ? 17 : 0) + reviewWidth + 11;
   const height = bodyHeight + tailHeight;
   // **말풍선도 화면과 같은 딥 네이비다**(2026-11-24 사용자 요청).
-  // 오피스텔은 아파트(파랑 #1d4ed8 / #2563eb)와 구분되도록 보라(#6d28d9 / #7c3aed)와
-  // 둥근 사각 배지 + 타워 아이콘을 쓴다.
-  const body = selected ? (isOffi ? "#6d28d9" : "#1d4ed8") : colors.markerBody;
+  // 아파트는 파랑(#1d4ed8/#2563eb) + 원형 배지 + 2동 실루엣,
+  // 오피스텔은 보라(#6d28d9/#7c3aed) + 둥근 사각 배지 + 고층 타워,
+  // 빌라(연립·다세대)는 에메랄드(#047857/#059669) + 둥근 사각 배지 + 박공지붕 주택,
+  // 단독·다가구는 앰버(#b45309/#d97706) + 둥근 사각 배지 + 굴뚝 단독주택으로 구분한다.
+  const body = selected
+    ? isOffi
+      ? "#6d28d9"
+      : isRh
+        ? "#047857"
+        : isSh
+          ? "#b45309"
+          : "#1d4ed8"
+    : colors.markerBody;
   const textColor = selected ? "#ffffff" : colors.markerText;
   const topColor = selected
     ? "rgba(255,255,255,0.88)"
@@ -2591,12 +2663,20 @@ function markerIcon(label, selected, mark, isOffi = false) {
       ? "#5eead4"
       : isOffi
         ? "#c4b5fd"
-        : colors.markerTop;
+        : isRh
+          ? "#6ee7b7"
+          : isSh
+            ? "#fcd34d"
+            : colors.markerTop;
 
   const border = selected
     ? isOffi
       ? "#c4b5fd"
-      : "#93b4f0"
+      : isRh
+        ? "#6ee7b7"
+        : isSh
+          ? "#fcd34d"
+          : "#93b4f0"
     : markFav
       ? "#fbbf24"
       : markNote
@@ -2605,7 +2685,11 @@ function markerIcon(label, selected, mark, isOffi = false) {
           ? "#2dd4bf"
           : isOffi
             ? "#8b5cf6"
-            : colors.markerBorder;
+            : isRh
+              ? "#10b981"
+              : isSh
+                ? "#f59e0b"
+                : colors.markerBorder;
   // 내 단지는 테두리를 두껍게 — 색만 바꾸면 1px 선이라 멀리서 티가 나지 않는다
   const strokeWidth = !selected && (markFav || markNote) ? 2 : 1;
   const badge = selected
@@ -2618,12 +2702,20 @@ function markerIcon(label, selected, mark, isOffi = false) {
           ? "#2dd4bf"
           : isOffi
             ? "#7c3aed"
-            : "#2563eb";
+            : isRh
+              ? "#059669"
+              : isSh
+                ? "#d97706"
+                : "#2563eb";
   // 아이콘(건물·별·메모지)은 배지 색 위에 올라가므로 **배지와 반대 밝기**여야 보인다
   const glyph = selected
     ? isOffi
       ? "#6d28d9"
-      : "#1d4ed8"
+      : isRh
+        ? "#047857"
+        : isSh
+          ? "#b45309"
+          : "#1d4ed8"
     : rent
       ? "#0b1f1c"
       : markFav || markNote
@@ -2641,11 +2733,18 @@ function markerIcon(label, selected, mark, isOffi = false) {
       ? noteGlyph(badgeCx, cy, glyph, badge)
       : isOffi
         ? officetelGlyph(badgeCx, cy, glyph, badge)
-        : buildingGlyph(badgeCx, cy, glyph, badge);
+        : isRh
+          ? villaGlyph(badgeCx, cy, glyph, badge)
+          : isSh
+            ? houseGlyph(badgeCx, cy, glyph, badge)
+            : buildingGlyph(badgeCx, cy, glyph, badge);
   const badgeShape = isOffi
     ? `<rect x="${badgeCx - badgeRadius}" y="${cy - badgeRadius}" width="${badgeRadius * 2}"` +
       ` height="${badgeRadius * 2}" rx="5" fill="${badge}"/>`
-    : `<circle cx="${badgeCx}" cy="${cy}" r="${badgeRadius}" fill="${badge}"/>`;
+    : isRh || isSh
+      ? `<rect x="${badgeCx - badgeRadius}" y="${cy - badgeRadius}" width="${badgeRadius * 2}"` +
+        ` height="${badgeRadius * 2}" rx="6" fill="${badge}"/>`
+      : `<circle cx="${badgeCx}" cy="${cy}" r="${badgeRadius}" fill="${badge}"/>`;
 
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
@@ -2653,7 +2752,7 @@ function markerIcon(label, selected, mark, isOffi = false) {
     `<polygon points="${cx - 6},${bodyHeight - 3} ${cx + 6},${bodyHeight - 3} ${cx},${height - 0.5}"` +
     ` fill="${body}" stroke="${border}" stroke-width="${strokeWidth}"/>` +
     `<rect x="${strokeWidth / 2}" y="${strokeWidth / 2}" width="${width - strokeWidth}"` +
-    ` height="${bodyHeight - strokeWidth}" rx="${twoLines ? (isOffi ? 9 : 12) : (bodyHeight - strokeWidth) / 2}"` +
+    ` height="${bodyHeight - strokeWidth}" rx="${twoLines ? (isOffi ? 9 : isRh || isSh ? 10 : 12) : (bodyHeight - strokeWidth) / 2}"` +
     ` fill="${body}" stroke="${border}" stroke-width="${strokeWidth}"/>` +
     badgeShape +
     badgeGlyph +
@@ -2692,7 +2791,7 @@ function markerIcon(label, selected, mark, isOffi = false) {
       몇 개뿐이라 조금 겹치더라도 **보이는 쪽이 맞다** — 안 보이면 적어 둔 뜻이 없다.
       (주변시설 아이콘에 쓴 것과 같은 방법이다.)
     */
-    declutterMode: selected || markFav || markNote || markHit || reviewText ? "none" : undefined,
+    declutterMode: selected || isSh || markFav || markNote || markHit || reviewText ? "none" : undefined,
   });
   markerCache.set(key, icon);
   return icon;
@@ -2768,7 +2867,15 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks, propertyType
   // 왼쪽 상세 패널만 남아 "어디 것인지" 알 수 없다.
   if (!isSelected && !pinMatchesFilter(feature.getProperties(), filter, thisYear, marks)) return null;
   const aptSeq = feature.get("apt_seq");
-  const isOffi = propertyType === "offi" || /-O/.test(String(aptSeq || ""));
+  const seq = String(aptSeq || "");
+  const kind =
+    /-S/.test(seq) || propertyType === "sh"
+      ? "sh"
+      : /-O/.test(seq) || propertyType === "offi"
+        ? "offi"
+        : /-R/.test(seq) || propertyType === "rh"
+          ? "rh"
+          : "apt";
   const mark = marks
     ? {
         fav: Boolean(marks.favorites[aptSeq]),
@@ -2789,7 +2896,7 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks, propertyType
       }
     : null;
   return new Style({
-    image: markerIcon(pinLabel(feature), isSelected, mark, isOffi),
+    image: markerIcon(pinLabel(feature), isSelected, mark, kind),
     // 고른 단지는 다른 말풍선에 밀려 사라지지 않게 위로 올린다.
     // **내 단지(관심·메모)도 한 단 올린다**(2026-11-25) — 빽빽한 동네에서 다른 말풍선에
     // 덮여 버리면 아무리 눈에 띄게 그려도 보이지 않는다.
@@ -2800,7 +2907,9 @@ function pinStyle(feature, selectedAptSeq, filter, thisYear, marks, propertyType
           ? 15
           : mark && (mark.fav || mark.note || mark.review !== null && mark.review !== undefined)
             ? 10
-            : 1,
+            : kind === "sh"
+              ? 8
+              : 1,
   });
 }
 

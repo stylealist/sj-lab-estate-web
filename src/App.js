@@ -271,8 +271,11 @@ function App() {
     observer.observe(el);
     return () => observer.disconnect();
   });
-  // 매물 종류(아파트·오피스텔·빌라) — 헤더 네비가 고르고, 그대로 API 경로 조각이 된다
+  // 매물 종류(아파트·오피스텔·빌라·다가구) — 헤더 네비가 고른다
   const [propertyType, setPropertyType] = useState("apt");
+  // 빌라·다가구 탭 안에서 세부 필터(전체=villa / 빌라·연립=rh / 단독·다가구=sh)
+  const [villaScope, setVillaScope] = useState("villa");
+  const activeQueryType = propertyType === "villa" ? villaScope : propertyType;
   // 서버가 알려 주는 종류별 서비스 여부. 받기 전에는 api.js 의 기본값을 쓴다
   const [serverTypes, setServerTypes] = useState(null);
 
@@ -546,10 +549,10 @@ function App() {
     아주 작은 영역으로 물어 본다 — 준비 여부만 알면 되므로 데이터를 받을 필요가 없다.
   */
   useEffect(() => {
-    fetchMapFacilities(propertyType, "14135000,4510000,14135100,4510100", ["convenience_store"])
+    fetchMapFacilities(activeQueryType, "14135000,4510000,14135100,4510100", ["convenience_store"])
       .then((data) => setFacilityReady(Boolean(data && data.ready)))
       .catch(() => setFacilityReady(false));
-  }, [propertyType]);
+  }, [activeQueryType]);
 
   useEffect(() => {
     fetchRouteStatus()
@@ -723,11 +726,11 @@ function App() {
       metaLoadedForRef.current = "";
       return;
     }
-    if (metaLoadedForRef.current === propertyType) return;
-    metaLoadedForRef.current = propertyType;
+    if (metaLoadedForRef.current === activeQueryType) return;
+    metaLoadedForRef.current = activeQueryType;
     setLoadError("");
     setInitialLoading(true);
-    Promise.all([fetchMeta(propertyType), fetchRegions(propertyType)])
+    Promise.all([fetchMeta(activeQueryType), fetchRegions(activeQueryType)])
       .then(([metaData, regionData]) => {
         const items = regionData.items || [];
         setMeta(metaData);
@@ -770,7 +773,7 @@ function App() {
         setLoadError(error.message);
       })
       .finally(() => setInitialLoading(false));
-  }, [status, propertyType, currentType.available]);
+  }, [status, activeQueryType, currentType.available]);
 
   // 시도 목록은 시군구 목록에서 묶어 만든다 — 서버 호출을 늘리지 않기 위해 시군구 응답에
   // 시도 코드·이름이 함께 들어 있다.
@@ -805,7 +808,7 @@ function App() {
       return;
     }
     let alive = true;
-    fetchEmdList(propertyType, sggCd)
+    fetchEmdList(activeQueryType, sggCd)
       .then((data) => {
         if (alive) setEmdList(data.items || []);
       })
@@ -815,7 +818,7 @@ function App() {
     return () => {
       alive = false;
     };
-  }, [status, currentType.available, propertyType, sggCd]);
+  }, [status, currentType.available, activeQueryType, sggCd]);
 
   // 패널에서 지역을 고르면 상태를 바꾸고 **지도도 그곳으로 옮긴다**.
   // 지도를 손으로 밀어도 같은 상태가 바뀌므로(handleMapRegionChange) 두 방향이 같은 값을 본다.
@@ -884,8 +887,16 @@ function App() {
   const handleSelectComplexFromSearch = useCallback(
     (complex) => {
       if (!complex) return;
-      if (complex.property_type && (complex.property_type === "apt" || complex.property_type === "offi")) {
-        setPropertyType((prev) => (prev === complex.property_type ? prev : complex.property_type));
+      const seq = String(complex.apt_seq || "");
+      const pt = complex.property_type || "";
+      if (pt === "offi" || /-O/.test(seq)) {
+        setPropertyType((prev) => (prev === "offi" ? prev : "offi"));
+      } else if (pt === "villa" || pt === "rh" || pt === "sh" || /-[RS]/.test(seq)) {
+        setPropertyType((prev) => (prev === "villa" ? prev : "villa"));
+        if (/-S/.test(seq) && villaScope === "rh") setVillaScope("villa");
+        if (/-R/.test(seq) && villaScope === "sh") setVillaScope("villa");
+      } else if (pt === "apt") {
+        setPropertyType((prev) => (prev === "apt" ? prev : "apt"));
       }
       const nextSgg = complex.sgg_cd ? String(complex.sgg_cd) : "";
       if (nextSgg) {
@@ -909,7 +920,7 @@ function App() {
         setComplexFocus({ lon, lat, at: Date.now() });
       }
     },
-    [regions]
+    [regions, villaScope]
   );
   /**
    * <b>내 단지 화면</b>에서 단지를 고르면 지도로 돌아가 그 단지를 연다(2026-11-25).
@@ -1067,14 +1078,14 @@ function App() {
     }
     let alive = true;
     setLoading(true);
-    fetchComplexes(propertyType, { sggCd, umdNm, q: complexKeyword, limit: 200 })
+    fetchComplexes(activeQueryType, { sggCd, umdNm, q: complexKeyword, limit: 200 })
       .then((data) => alive && setComplexes(data.items || []))
       .catch((e) => alive && setLoadError(e.message))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [tab, status, currentType.available, propertyType, sggCd, umdNm, complexKeyword]);
+  }, [tab, status, currentType.available, activeQueryType, sggCd, umdNm, complexKeyword]);
 
   const reload = useCallback(() => {
     if (!status || !status.ready || !currentType.available || !fromYm || !toYm) return;
@@ -1085,15 +1096,15 @@ function App() {
 
     const jobs = [];
     if (tab === "trade") {
-      jobs.push(fetchTradeMonthly(propertyType, params).then((d) => setTradeMonthly(d.items || [])));
-      jobs.push(fetchTrades(propertyType, { ...params, aptNm, limit: 50 }).then((d) => setTrades(d.items || [])));
+      jobs.push(fetchTradeMonthly(activeQueryType, params).then((d) => setTradeMonthly(d.items || [])));
+      jobs.push(fetchTrades(activeQueryType, { ...params, aptNm, limit: 50 }).then((d) => setTrades(d.items || [])));
     } else if (tab === "rent") {
-      jobs.push(fetchRentMonthly(propertyType, params).then((d) => setRentMonthly(d.items || [])));
+      jobs.push(fetchRentMonthly(activeQueryType, params).then((d) => setRentMonthly(d.items || [])));
     } else {
       // 순위는 고른 시도 안에서 낸다 — 전국은 4.7초, 시도 범위는 0.6초다(실측).
       // 시도를 비우면(전국) 종전처럼 전국 순위를 낸다.
       jobs.push(
-        fetchRanking(propertyType, { sidoCd, fromYm, toYm, limit: 25 }).then((d) =>
+        fetchRanking(activeQueryType, { sidoCd, fromYm, toYm, limit: 25 }).then((d) =>
           setRanking(d.items || [])
         )
       );
@@ -1102,7 +1113,7 @@ function App() {
     Promise.all(jobs)
       .catch((error) => setLoadError(error.message))
       .then(() => setLoading(false));
-  }, [status, currentType.available, propertyType, tab, params, aptNm, fromYm, toYm, sidoCd]);
+  }, [status, currentType.available, activeQueryType, tab, params, aptNm, fromYm, toYm, sidoCd]);
 
   useEffect(() => {
     reload();
@@ -1172,7 +1183,7 @@ function App() {
         {page === "contact" && <Contact />}
         {page === "mine" && (
           <MyPage
-            propertyType={propertyType}
+            propertyType={activeQueryType}
             memberReady={memberReady}
             statusKnown={memberStatusKnown}
             targetReady={targetReady}
@@ -1196,7 +1207,7 @@ function App() {
           <div style={mapShellStyle}>
             {/* 지도가 본문 전체다 — 헤더만 남기고 호갱노노처럼 지도 위에서 모든 걸 한다 */}
             <EstateMap
-              propertyType={propertyType}
+              propertyType={activeQueryType}
               fromYm={fromYm}
               toYm={toYm}
               focusRequest={focusRequest}
@@ -1278,7 +1289,7 @@ function App() {
                 selectedComplex ? (
                   <ComplexDetail
                     key={selectedComplex.apt_seq}
-                    propertyType={propertyType}
+                    propertyType={activeQueryType}
                     aptSeq={selectedComplex.apt_seq}
                     umdNm={selectedComplex.umd_nm}
                     aptNm={selectedComplex.apt_nm}
@@ -1306,7 +1317,7 @@ function App() {
               }
               mineView={
                 <MyEstate
-                  propertyType={propertyType}
+                  propertyType={activeQueryType}
                   memberReady={memberReady}
                   reviewReady={reviewReady}
                   reviewFileReady={reviewFileReady}
@@ -1319,6 +1330,16 @@ function App() {
                 />
               }
               onToggle={() => setPanelOpen((prev) => !prev)}
+              propertyType={activeQueryType}
+              villaMode={propertyType === "villa"}
+              villaScope={villaScope}
+              onChangeVillaScope={(next) => {
+                if (next !== villaScope) {
+                  setVillaScope(next);
+                  setSelectedComplex(null);
+                  setComplexAreaM2(null);
+                }
+              }}
               regionName={selectedRegionName}
               level={mapLevel}
               tab={tab}
@@ -1368,7 +1389,7 @@ function App() {
                 줄이면 태블릿에서 다시 넘치므로(2026-12-03 기록) 자리는 그대로 두는 쪽이다.
               */}
               <div style={searchItemStyle}>
-                <ComplexSearch propertyType={propertyType} onSelect={handleSelectComplexFromSearch} />
+                <ComplexSearch propertyType={activeQueryType} onSelect={handleSelectComplexFromSearch} />
               </div>
               {/* 담아 둔 단지·메모를 지도를 떠나지 않고 본다(2026-11-25) */}
               <div style={searchItemStyle}>
