@@ -18,6 +18,7 @@ import iconPark from "../assets/facility-icons/park.png";
 import iconDaycare from "../assets/facility-icons/daycare.png";
 import iconLibrary from "../assets/facility-icons/library.png";
 import iconMarket from "../assets/facility-icons/market.png";
+import iconMart from "../assets/facility-icons/mart.png";
 
 /**
  * 지도 위 <b>주변시설 레이어 켜고 끄기</b>(2026-11-27 사용자 요청) — 배경지도·조건 아래.
@@ -208,6 +209,8 @@ export const FACILITY_KINDS = [
     표가 나중에 생겼으므로 학교·공원과 같이 `needsServer` 를 단다.
   */
   { id: "market", label: "전통시장", img: iconMarket, group: "life", needsServer: true },
+  /* 대규모·준대규모점포(대형마트·백화점·복합쇼핑몰·SSM, 2026-12-24 — 행정안전부 생활 대규모점포 조회서비스) */
+  { id: "mart", label: "대형마트·백화점", img: iconMart, group: "life", needsServer: true },
   /*
     공원(2026-12-10). 학교와 같다 — 표가 나중에 생겼으므로 `needsServer` 를 달고 서버가
     "쓸 수 있는 종류" 에 넣어 줄 때만 단추를 그린다. 누르면 공원명·구분·면적·놀이시설이 뜬다.
