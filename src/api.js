@@ -199,8 +199,10 @@ export const fetchComplexRentTrades = (type, aptSeq, params) =>
  * 비슷한 단지를 고른다. 20km 안에서만 고르고 가까울수록 · 같은 구일수록 앞에 둔 한 목록이다
  * (범위를 고르는 scope 는 같은 날 없앴다). 서버가 준비 전이면 200 + ready:false 다 — 화면은 그 칸만 숨긴다.
  */
-export const fetchSimilarComplexes = (aptSeq, limit = 5) =>
-  get(`/similar/apt/${encodeURIComponent(aptSeq)}`, { limit }, { prefix: AI_PREFIX, noAuth: true });
+// 매물 종류(apt · offi · villa)마다 따로 견준다(2026-12-24). 빌라는 연립 · 다세대(…-R…)만 되고
+// 단독 · 다가구(…-S…)는 서버가 available:false 로 답한다.
+export const fetchSimilarComplexes = (propertyType, aptSeq, limit = 5) =>
+  get(`/similar/${encodeURIComponent(propertyType)}/${encodeURIComponent(aptSeq)}`, { limit }, { prefix: AI_PREFIX, noAuth: true });
 
 export const fetchComplexNearby = (type, aptSeq) =>
   get(`/${type}/complexes/${encodeURIComponent(aptSeq)}/nearby`);

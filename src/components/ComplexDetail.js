@@ -187,7 +187,9 @@ function ComplexDetail({
   // 보기 탭 — 아파트만 비슷한 단지 탭이 있다. 기억해 둔 탭이 이 종류에 없으면 시세로 연다.
   const [tab, setTab] = useState(readDetailTab);
   const bodyRef = useRef(null);
-  const tabs = DETAIL_TABS.filter((t) => t.key !== "similar" || propertyType === "apt");
+  // 비슷한 단지는 아파트 · 오피스텔 · 연립 · 다세대(2026-12-24). 단독 · 다가구(…-S…)는 읍면동 대표 핀이라 견줄 단지가 없다.
+  const similarAvailable = canCompareSimilar(propertyType, aptSeq);
+  const tabs = DETAIL_TABS.filter((t) => t.key !== "similar" || similarAvailable);
   const activeTab = tabs.some((t) => t.key === tab) ? tab : "price";
   const pickTab = (key) => {
     setTab(key);
@@ -1006,12 +1008,12 @@ function ComplexDetail({
 
           {/*
             **비슷한 단지**(2026-12-24) — AI 서버(fast-api-ai)가 평당가 · 준공 · 평형 · 주변 시설 거리로 고른 닮은 단지.
-            아파트만 색인이 있다. **다른 탭에 있어도 그려 둔 채 숨긴다** — 탭을 누를 때마다 다시 묻지 않고,
+            아파트 · 오피스텔 · 연립 · 다세대에 색인이 있다(종류마다 따로). **다른 탭에 있어도 그려 둔 채 숨긴다** — 탭을 누를 때마다 다시 묻지 않고,
             탭을 누르기 전에 이미 받아 두게 하려는 것이다.
           */}
-          {propertyType === "apt" && (
+          {similarAvailable && (
             <div style={activeTab === "similar" ? undefined : hiddenStyle}>
-              <SimilarComplexes aptSeq={aptSeq} onSelectComplex={onSelectComplex} inTab />
+              <SimilarComplexes propertyType={propertyType} aptSeq={aptSeq} onSelectComplex={onSelectComplex} inTab />
             </div>
           )}
         </div>
@@ -1029,6 +1031,12 @@ const DETAIL_TABS = [
   { key: "nearby", label: "주변" },
   { key: "similar", label: "비슷한 단지" },
 ];
+
+/** 비슷한 단지를 견줄 수 있는 매물인지. 빌라 탭은 키 꼴로 연립 · 다세대(-R)만 받는다. */
+function canCompareSimilar(propertyType, aptSeq) {
+  if (propertyType === "apt" || propertyType === "offi") return true;
+  return propertyType === "villa" && /-R/.test(String(aptSeq || ""));
+}
 
 function readDetailTab() {
   try {

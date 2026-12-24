@@ -25,7 +25,8 @@ import { fetchSimilarComplexes, formatManwon } from "../api";
  * @param inTab 단지 상세의 탭 안에 놓였는지. 그렇다면 숨기는 대신 이유를 적는다.
  * @param onSelectComplex 고르면 그 단지 상세를 열고 지도를 옮긴다(검색에서 고른 것과 같은 동작).
  */
-function SimilarComplexes({ aptSeq, onSelectComplex, inTab = false }) {
+function SimilarComplexes({ propertyType = "apt", aptSeq, onSelectComplex, inTab = false }) {
+  const kind = KIND_TEXT[propertyType] || KIND_TEXT.apt;
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -53,7 +54,7 @@ function SimilarComplexes({ aptSeq, onSelectComplex, inTab = false }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    fetchSimilarComplexes(aptSeq, 5)
+    fetchSimilarComplexes(propertyType, aptSeq, 5)
       .then((body) => {
         if (!alive) return;
         setData(body);
@@ -64,7 +65,7 @@ function SimilarComplexes({ aptSeq, onSelectComplex, inTab = false }) {
     return () => {
       alive = false;
     };
-  }, [aptSeq]);
+  }, [propertyType, aptSeq]);
 
   // 서버를 못 부르거나 설정이 없으면 칸을 그리지 않는다(오류를 띄우지 않는다).
   // 단지 상세의 "비슷한 단지" 탭 안(`inTab`)이면 빈 탭이 되므로 그 이유를 한 줄로 적는다.
@@ -101,7 +102,7 @@ function SimilarComplexes({ aptSeq, onSelectComplex, inTab = false }) {
                 ×
               </button>
             </div>
-            {CRITERIA.map((group) => (
+            {criteriaFor(kind).map((group) => (
               <div key={group.title} style={infoGroupStyle}>
                 <div style={infoGroupTitleStyle}>{group.title}</div>
                 <ul style={infoListStyle}>
@@ -114,8 +115,8 @@ function SimilarComplexes({ aptSeq, onSelectComplex, inTab = false }) {
               </div>
             ))}
             <p style={infoNoteStyle}>
-              {formatWindow(data && data.window_from)}매매가 3건 이상인 아파트만 견줍니다. 지난 거래로 닮은
-              단지를 고를 뿐 시세를 예측하지 않습니다.
+              {formatWindow(data && data.window_from)}매매가 3건 이상인 {kind.name}끼리만 견줍니다. 지난 거래로
+              닮은 곳을 고를 뿐 시세를 예측하지 않습니다.
             </p>
           </div>
         )}
@@ -134,7 +135,7 @@ function SimilarComplexes({ aptSeq, onSelectComplex, inTab = false }) {
           )}
           {items.length === 0 ? (
             <p style={noteStyle}>
-              {(data && data.max_km) || 20}km 안에 견줄 단지가 없습니다.
+              {(data && data.max_km) || 20}km 안에 견줄 {kind.name}{kind.josaGa} 없습니다.
             </p>
           ) : (
             <ul style={listStyle} aria-busy={loading}>
@@ -179,6 +180,35 @@ const tabNoteStyle = { margin: "0.5rem 0 0", fontSize: "0.84rem", color: colors.
  * 설명 창 내용. fast-api-ai 의 무게 순서대로 묶었다(평당가 2.2 > 준공 1.3 · 평형 1.2 > 전세가율 ·
  * 초등학교 0.9 > 단지 규모 0.8 > 거래량 0.6 · 중학교 · 공원 0.5 > 버스 · 편의점 · 병원 0.4). 거기를 바꾸면 여기도 고칠 것.
  */
+/**
+ * 종류마다 바뀌는 말(2026-12-24, 오피스텔 · 빌라에도 비슷한 단지를 붙이며). 서버가 종류마다 색인을 따로 둬
+ * <b>같은 종류끼리만</b> 견준다. 오피스텔 · 빌라는 건물 한 동이라 "단지 규모" 대신 "대지 넓이" 라고 부른다
+ * (fast-api-ai `KINDS` 의 size_label 과 같은 말).
+ */
+const KIND_TEXT = {
+  apt: { name: "아파트", josaGa: "가", size: "단지 규모", sizeNote: "단지 규모는 세대수 자료가 없어 지도에 그린 단지 영역의 넓이로 견줍니다." },
+  offi: { name: "오피스텔", josaGa: "이", size: "대지 넓이", sizeNote: "대지 넓이는 지도에 그린 건물 영역(필지)의 넓이입니다." },
+  villa: {
+    name: "연립 · 다세대",
+    josaGa: "가",
+    size: "대지 넓이",
+    sizeNote: "대지 넓이는 지도에 그린 건물 영역(필지)의 넓이입니다. 단독 · 다가구는 견주지 않습니다.",
+  },
+};
+
+/** 설명 창 내용을 종류에 맞춘다. 첫 묶음(어디서 찾나)과 "함께 보는 것" 의 넓이 말만 바뀐다. */
+function criteriaFor(kind) {
+  return CRITERIA.map((group) => {
+    if (group.title === "어디서 찾나") {
+      return { ...group, lines: [`지금 단지에서 20km 안의 ${kind.name}만 봅니다.`, group.lines[1]] };
+    }
+    if (group.title === "함께 보는 것") {
+      return { ...group, lines: [group.lines[0], `전세가율 · ${kind.size} · 거래량`, kind.sizeNote] };
+    }
+    return group;
+  });
+}
+
 const CRITERIA = [
   {
     title: "어디서 찾나",
@@ -202,7 +232,7 @@ const CRITERIA = [
   },
   {
     title: "단지 유형",
-    lines: ["전국 단지를 닮은 것끼리 8개 무리로 묶고, 무리에서 두드러진 특징으로 이름을 붙였습니다."],
+    lines: ["전국을 종류마다 닮은 것끼리 8개 무리로 묶고, 무리에서 두드러진 특징으로 이름을 붙였습니다."],
   },
 ];
 
