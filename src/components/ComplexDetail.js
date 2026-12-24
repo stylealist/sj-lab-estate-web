@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { colors } from "../theme";
 import {
   fetchComplexDetail,
@@ -23,6 +23,7 @@ import ToolButton, { toolbarStyle } from "./ToolButton";
 import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 import { VisitPlanButton } from "./VisitPlans";
 import DealList, { ScrollTable, toJeonseEquivalent } from "./DealList";
+import SimilarComplexes from "./SimilarComplexes";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -84,6 +85,8 @@ function ComplexDetail({
   onMemberChanged,
   directionsReady,
   onDirections,
+  // 비슷한 단지에서 다른 단지를 고를 때(2026-12-24) — 검색에서 고른 것과 같은 동작
+  onSelectComplex,
 }) {
   const [detail, setDetail] = useState(null);
   /*
@@ -180,6 +183,27 @@ function ComplexDetail({
     표나 권한이 없으면 이 칸만 빠지면 된다.
   */
   const [nearby, setNearby] = useState(null);
+
+  // 보기 탭 — 아파트만 비슷한 단지 탭이 있다. 기억해 둔 탭이 이 종류에 없으면 시세로 연다.
+  const [tab, setTab] = useState(readDetailTab);
+  const bodyRef = useRef(null);
+  const tabs = DETAIL_TABS.filter((t) => t.key !== "similar" || propertyType === "apt");
+  const activeTab = tabs.some((t) => t.key === tab) ? tab : "price";
+  const pickTab = (key) => {
+    setTab(key);
+    saveDetailTab(key);
+    // 시세 탭 아래쪽을 보다가 넘어가면 짧은 탭의 위가 잘려 보인다 — 맨 위부터 보여 준다
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  };
+  const nearbyShown = Boolean(nearby && nearby.ready && nearby.coordinates_ready && nearby.items && nearby.items.length > 0);
+  const nearbyNote =
+    nearby === null
+      ? "불러오는 중…"
+      : nearby.ready && !nearby.coordinates_ready
+        ? "이 단지는 아직 지도 좌표가 없어 주변 시설까지 거리를 잴 수 없습니다."
+        : nearby.ready
+          ? "가까운 곳에 잴 수 있는 시설이 없습니다."
+          : "주변 시설 정보를 불러오지 못했습니다.";
 
   // 단지 기본 정보 + 평형 목록
   useEffect(() => {
@@ -593,6 +617,30 @@ function ComplexDetail({
         </button>
       )}
 
+      {/*
+        **보기 탭**(2026-12-24 사용자 요청: "왼쪽 상세바의 정보가 많아지다 보니 복잡하다" → 탭 안 1번).
+        종전에는 한 줄로 쌓여 본문이 화면 3.7장(폰 4.7장)이었고, 보기 조건(평형 · 거래 · 기간)과 그 조건이
+        바꾸는 차트 · 월별 표 사이에 **조건과 상관없는 주변 환경 · 비슷한 단지가 끼어** 1,100px 떨어져 있었다.
+        이제 시세(조건 → 숫자 → 전세가율 → 차트 → 월별 → 내역) · 주변 · 비슷한 단지로 나눈다.
+        탭 바는 **스크롤 밖**이라 늘 보이고, 고른 탭은 브라우저에 기억해 다른 단지로 넘어가도 그대로다.
+      */}
+      {!error && (
+        <div style={detailTabBarStyle} role="tablist" aria-label="단지 상세 보기">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.key}
+              style={activeTab === t.key ? detailTabOnStyle : detailTabStyle}
+              onClick={() => pickTab(t.key)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {error ? (
         <p style={errorStyle}>{error}</p>
       ) : !detail || !firstLoaded ? (
@@ -601,7 +649,9 @@ function ComplexDetail({
           <DetailSkeleton />
         </div>
       ) : (
-        <div style={bodyStyle}>
+        <div style={bodyStyle} ref={bodyRef}>
+          {activeTab === "price" && (
+            <>
           {/* 매매 거래가 아예 없는 단지(단지 표 44,616개 중 3,053개)는 그 사실을 먼저 알린다 —
               매매 탭이 비어 있으면 "조회가 안 된다"로 읽힌다. 2026-11-17 전국 검색에서 발견. */}
           {tradeMissing && (
@@ -772,42 +822,6 @@ function ComplexDetail({
             </div>
           )}
 
-          {/*
-            **주변 환경**(2026-12-09) — 학교는 초·중·고를 나눠 이름까지 보여 준다.
-            "초등학교를 품은 아파트" 인지는 개수가 아니라 **어느 학교가 몇 m 인지**로만 안다.
-            거리는 **직선거리**이므로 실제로 걷는 길은 더 길다 — 그 사실을 아래에 적는다.
-          */}
-          {nearby && nearby.ready && nearby.coordinates_ready && nearby.items.length > 0 && (
-            <div style={gapBoxStyle}>
-              <div style={gapHeadStyle}>
-                <span style={gapTitleStyle}>주변 환경</span>
-                <span style={nearbyNoteStyle}>직선거리</span>
-              </div>
-              <div style={nearbyGridStyle}>
-                {nearby.items
-                  .filter((item) => item.distance_m !== null && item.distance_m !== undefined)
-                  .map((item) => (
-                    <div key={item.kind} style={nearbyRowStyle}>
-                      <span style={nearbyLabelStyle}>{item.label}</span>
-                      <span style={nearbyNameStyle} title={item.name || ""}>
-                        {item.name || "-"}
-                      </span>
-                      <span style={nearbyDistStyle}>
-                        {formatMeters(item.distance_m)}
-                        <span style={nearbyWalkStyle}>도보 {item.walk_min}분</span>
-                      </span>
-                    </div>
-                  ))}
-              </div>
-              <p style={gapNoteStyle}>
-                걸어서 가는 길은 이보다 멉니다 · 반경 {nearby.radius_m}m 안{" "}
-                {nearby.items
-                  .filter((item) => Number(item.count_in_radius) > 0)
-                  .map((item) => `${item.label} ${item.count_in_radius}`)
-                  .join(" · ") || "시설 없음"}
-              </p>
-            </div>
-          )}
 
           <div style={chartBoxStyle}>
             {mode === "trade" ? (
@@ -944,6 +958,62 @@ function ComplexDetail({
             평형은 <b>분양 평형</b>입니다 — 원천에 전용면적만 있어 통상 전용률(75%)로 환산한 값이라
             전용 ㎡를 함께 적습니다. 전세는 월세가 0인 계약입니다.
           </p>
+            </>
+          )}
+
+          {activeTab === "nearby" && (
+            <>
+          {/*
+            **주변 환경**(2026-12-09) — 학교는 초·중·고를 나눠 이름까지 보여 준다.
+            "초등학교를 품은 아파트" 인지는 개수가 아니라 **어느 학교가 몇 m 인지**로만 안다.
+            거리는 **직선거리**이므로 실제로 걷는 길은 더 길다 — 그 사실을 아래에 적는다.
+          */}
+          {nearby && nearby.ready && nearby.coordinates_ready && nearby.items.length > 0 && (
+            <div style={gapBoxStyle}>
+              <div style={gapHeadStyle}>
+                <span style={gapTitleStyle}>주변 환경</span>
+                <span style={nearbyNoteStyle}>직선거리</span>
+              </div>
+              <div style={nearbyGridStyle}>
+                {nearby.items
+                  .filter((item) => item.distance_m !== null && item.distance_m !== undefined)
+                  .map((item) => (
+                    <div key={item.kind} style={nearbyRowStyle}>
+                      <span style={nearbyLabelStyle}>{item.label}</span>
+                      <span style={nearbyNameStyle} title={item.name || ""}>
+                        {item.name || "-"}
+                      </span>
+                      <span style={nearbyDistStyle}>
+                        {formatMeters(item.distance_m)}
+                        <span style={nearbyWalkStyle}>도보 {item.walk_min}분</span>
+                      </span>
+                    </div>
+                  ))}
+              </div>
+              <p style={gapNoteStyle}>
+                걸어서 가는 길은 이보다 멉니다 · 반경 {nearby.radius_m}m 안{" "}
+                {nearby.items
+                  .filter((item) => Number(item.count_in_radius) > 0)
+                  .map((item) => `${item.label} ${item.count_in_radius}`)
+                  .join(" · ") || "시설 없음"}
+              </p>
+            </div>
+          )}
+
+              {!nearbyShown && <p style={tabNoteStyle}>{nearbyNote}</p>}
+            </>
+          )}
+
+          {/*
+            **비슷한 단지**(2026-12-24) — AI 서버(fast-api-ai)가 평당가 · 준공 · 평형 · 주변 시설 거리로 고른 닮은 단지.
+            아파트만 색인이 있다. **다른 탭에 있어도 그려 둔 채 숨긴다** — 탭을 누를 때마다 다시 묻지 않고,
+            탭을 누르기 전에 이미 받아 두게 하려는 것이다.
+          */}
+          {propertyType === "apt" && (
+            <div style={activeTab === "similar" ? undefined : hiddenStyle}>
+              <SimilarComplexes aptSeq={aptSeq} onSelectComplex={onSelectComplex} inTab />
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -951,6 +1021,65 @@ function ComplexDetail({
 }
 
 export default ComplexDetail;
+
+/* ---------- 보기 탭(2026-12-24) ---------- */
+const DETAIL_TAB_KEY = "sjEstate.detailTab";
+const DETAIL_TABS = [
+  { key: "price", label: "시세" },
+  { key: "nearby", label: "주변" },
+  { key: "similar", label: "비슷한 단지" },
+];
+
+function readDetailTab() {
+  try {
+    const value = window.localStorage.getItem(DETAIL_TAB_KEY);
+    return DETAIL_TABS.some((t) => t.key === value) ? value : "price";
+  } catch (e) {
+    return "price";
+  }
+}
+
+function saveDetailTab(value) {
+  try {
+    window.localStorage.setItem(DETAIL_TAB_KEY, value);
+  } catch (e) {
+    /* 저장할 수 없는 브라우저(사생활 모드 등)면 이번만 기억한다 */
+  }
+}
+
+/*
+  밑줄 탭이다 — 본문의 보기 조건(둥근 칩 · 붙은 스위치)과 **생김새를 다르게** 해 "화면을 바꾸는 것" 과
+  "값을 거르는 것" 이 섞여 보이지 않게 한다. 셋이 같은 너비로 나뉘어 폰에서도 한 줄이다.
+*/
+const detailTabBarStyle = {
+  flex: "0 0 auto",
+  display: "flex",
+  padding: "0 0.85rem",
+  borderBottom: `1px solid ${colors.line}`,
+  background: colors.raised,
+};
+
+const detailTabStyle = {
+  flex: "1 1 0",
+  minWidth: 0,
+  padding: "0.62rem 0.25rem 0.52rem",
+  marginBottom: "-1px",
+  border: "none",
+  borderBottom: "2px solid transparent",
+  background: "transparent",
+  color: colors.textSoft,
+  fontSize: "0.86rem",
+  fontWeight: 600,
+  fontFamily: "inherit",
+  whiteSpace: "nowrap",
+  cursor: "pointer",
+};
+
+const detailTabOnStyle = { ...detailTabStyle, color: colors.text, borderBottomColor: colors.accent };
+
+const hiddenStyle = { display: "none" };
+
+const tabNoteStyle = { margin: "0.5rem 0 0", fontSize: "0.84rem", color: colors.textSoft, lineHeight: 1.55 };
 
 /**
  * 불러오는 동안의 자리맞춤.

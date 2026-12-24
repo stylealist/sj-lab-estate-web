@@ -34,9 +34,16 @@ function buildQuery(params) {
   return query ? "?" + query : "";
 }
 
-async function get(path, params) {
-  const response = await fetch(getApiBaseUrl() + PREFIX + path + buildQuery(params), {
-    headers: authHeaders(),
+/*
+  AI 기능(fast-api-ai, 게이트웨이 /fast-api-ai/**). 2026-12-24 비슷한 단지 찾기부터.
+  공공 실거래로 만든 결과라 출입증을 싣지 않는다 — 안 실으면 운영에서 사전 확인(preflight) 요청도 생기지 않는다.
+*/
+const AI_PREFIX = "/fast-api-ai";
+
+async function get(path, params, options = {}) {
+  const prefix = options.prefix || PREFIX;
+  const response = await fetch(getApiBaseUrl() + prefix + path + buildQuery(params), {
+    headers: options.noAuth ? {} : authHeaders(),
   });
   const text = await response.text();
   let data = null;
@@ -187,6 +194,14 @@ export const fetchComplexRentTrades = (type, aptSeq, params) =>
  * <p>표가 없거나 권한이 없으면 오류가 아니라 `ready:false`, 좌표를 아직 못 받은 단지는
  * `coordinates_ready:false` 로 온다 — 화면은 그 칸만 숨긴다.
  */
+/**
+ * 비슷한 단지(2026-12-24, fast-api-ai). 가격대 · 준공 · 평형 · 거래량 · 전세가율 · 주변 시설 거리가
+ * 비슷한 단지를 고른다. 20km 안에서만 고르고 가까울수록 · 같은 구일수록 앞에 둔 한 목록이다
+ * (범위를 고르는 scope 는 같은 날 없앴다). 서버가 준비 전이면 200 + ready:false 다 — 화면은 그 칸만 숨긴다.
+ */
+export const fetchSimilarComplexes = (aptSeq, limit = 5) =>
+  get(`/similar/apt/${encodeURIComponent(aptSeq)}`, { limit }, { prefix: AI_PREFIX, noAuth: true });
+
 export const fetchComplexNearby = (type, aptSeq) =>
   get(`/${type}/complexes/${encodeURIComponent(aptSeq)}/nearby`);
 

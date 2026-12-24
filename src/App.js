@@ -1312,6 +1312,7 @@ function App() {
                     onMemberChanged={() => setMemberReload((prev) => prev + 1)}
                     directionsReady={roadReady && isLoggedIn()}
                     onDirections={handleDirections}
+                    onSelectComplex={handleSelectComplexFromSearch}
                   />
                 ) : null
               }

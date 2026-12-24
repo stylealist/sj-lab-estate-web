@@ -73,6 +73,12 @@ module.exports = {
         target: "http://localhost:8100",
         changeOrigin: true,
       },
+      // AI 기능(fast-api-ai, 2026-12-24 비슷한 단지 찾기). 게이트웨이 /fast-api-ai/** 로 넘긴다.
+      // 서버만 따로 띄워 볼 때는 AI_PROXY_TARGET=http://localhost:8000 npm start
+      "/fast-api-ai": {
+        target: process.env.AI_PROXY_TARGET || "http://localhost:8100",
+        changeOrigin: true,
+      },
       "/estate": {
         target: process.env.ESTATE_PROXY_TARGET || "http://localhost:8100",
         changeOrigin: true,
