@@ -78,6 +78,8 @@ module.exports = {
       "/fast-api-ai": {
         target: process.env.AI_PROXY_TARGET || "http://localhost:8100",
         changeOrigin: true,
+        // 비교 요약(2026-12-28)이 POST 라 Origin 을 떼야 게이트웨이 CORS(4200 없음)에 걸리지 않는다(아래 /estate 와 같은 까닭)
+        onProxyReq: (proxyReq) => proxyReq.removeHeader("origin"),
       },
       "/estate": {
         target: process.env.ESTATE_PROXY_TARGET || "http://localhost:8100",

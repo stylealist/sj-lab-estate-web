@@ -72,10 +72,10 @@ async function get(path, params, options = {}) {
  *
  * <p>오류 꺼내는 방식은 `get()` 과 같게 맞춘다. 다르면 화면이 두 가지 오류 모양을 알아야 한다.
  */
-async function send(method, path, body) {
+async function send(method, path, body, options = {}) {
   const headers = { ...authHeaders() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(getApiBaseUrl() + PREFIX + path, {
+  const response = await fetch(getApiBaseUrl() + (options.prefix || PREFIX) + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -203,6 +203,16 @@ export const fetchComplexRentTrades = (type, aptSeq, params) =>
 // 단독 · 다가구(…-S…)는 서버가 available:false 로 답한다.
 export const fetchSimilarComplexes = (propertyType, aptSeq, limit = 5) =>
   get(`/similar/${encodeURIComponent(propertyType)}/${encodeURIComponent(aptSeq)}`, { limit }, { prefix: AI_PREFIX, noAuth: true });
+
+/**
+ * 비교 요약(2026-12-28, fast-api-ai). 비교 창의 값(2 ~ 4곳)을 보내 두세 문장을 받는다.
+ *
+ * <p>`llm` 이 false 면 정해 둔 틀 문장만 곧바로 받고, true 면 작은 언어 모델이 다듬은 문장을 받는다(CPU 에서 10 ~ 30초).
+ * 화면은 틀 문장을 먼저 보여 주고 다듬은 문장이 오면 바꾼다. <b>숫자 · 단지 이름만 보낸다</b> — 메모 · 한 줄평 ·
+ * 중개사는 싣지 않는다. 언어 모델이 CPU 를 많이 써서 로그인해야 부를 수 있다(출입증을 싣는다).
+ */
+export const fetchCompareSummary = (propertyType, complexes, llm) =>
+  send("POST", "/compare/summary", { property_type: propertyType, llm: !!llm, complexes }, { prefix: AI_PREFIX });
 
 export const fetchComplexNearby = (type, aptSeq) =>
   get(`/${type}/complexes/${encodeURIComponent(aptSeq)}/nearby`);

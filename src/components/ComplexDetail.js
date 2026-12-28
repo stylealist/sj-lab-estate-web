@@ -24,6 +24,7 @@ import VisitReview, { REVIEW_ITEMS, Stars } from "./VisitReview";
 import { VisitPlanButton } from "./VisitPlans";
 import DealList, { ScrollTable, toJeonseEquivalent } from "./DealList";
 import SimilarComplexes from "./SimilarComplexes";
+import ComparePicker from "./ComparePicker";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -111,6 +112,8 @@ function ComplexDetail({
       따라 바뀌어야 한다.
   */
   const [myReview, setMyReview] = useState(null);
+  // 이 단지와 비교할 곳 고르기 창(2026-12-28) — 비교 창은 그 창 안에서 연다
+  const [comparePickerOpen, setComparePickerOpen] = useState(false);
   const [reviewOpenSignal, setReviewOpenSignal] = useState(0);
   /* 실제로 매긴 항목만 — 안 매긴 것은 null 이라 "주차 -" 가 줄에 남지 않는다 */
   const scoredItems = useMemo(
@@ -547,7 +550,32 @@ function ComplexDetail({
               buildYear: detail && detail.build_year,
             }}
           />
+          {/*
+            이 단지와 비교(2026-12-28 사용자 요청: "특정 단지를 눌렀을 때 비교하는 기능도 만들 수 있어?").
+            전에는 관심 단지 목록에서만 비교 창을 열 수 있었다. 고르는 창(ComparePicker)이 비슷한 단지 ·
+            관심 · 최근 본 단지를 모으고 비슷한 단지 앞 3곳을 미리 체크해 둔다. 맨 끝에 둔다 — 이 단지에
+            무엇을 하는 버튼들(담기 · 계획 · 기록 · 메모 · 길찾기) 다음에 "다른 곳과 견주기" 가 온다.
+          */}
+          <ToolButton
+            icon="⚖️"
+            label="비교"
+            style={{ order: 6 }}
+            onClick={() => setComparePickerOpen(true)}
+            title="이 단지를 다른 단지와 나란히 비교"
+            aria-label="이 단지를 다른 단지와 나란히 비교"
+          />
         </div>
+        )}
+        {comparePickerOpen && (
+          <ComparePicker
+            propertyType={propertyType}
+            aptSeq={aptSeq}
+            aptNm={(detail && detail.apt_nm) || aptNm}
+            umdNm={(detail && detail.umd_nm) || umdNm}
+            memberReady={memberReady}
+            reviewReady={reviewReady}
+            onClose={() => setComparePickerOpen(false)}
+          />
         )}
       </div>
 

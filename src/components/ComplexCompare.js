@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  fetchCompareSummary,
   fetchComplexDetail,
   formatCount,
   formatManwon,
@@ -31,6 +32,10 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   const [error, setError] = useState("");
   // 보고서를 만드는 동안(단지마다 기록을 받아 사진을 글자로 바꾸느라 시간이 걸린다)
   const [reporting, setReporting] = useState(false);
+  // 비교 요약(2026-12-28). summaryState: loading(틀 문장을 받는 중) · refining(AI 가 다듬는 중) · done · off(그리지 않음)
+  const [summary, setSummary] = useState(null);
+  const [summaryState, setSummaryState] = useState("loading");
+  const [showFacts, setShowFacts] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -143,6 +148,92 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   );
 
   /*
+    **비교 요약**(2026-12-28). 표를 다 읽지 않아도 "가격은 어디가 낮고 내 평가는 어디가 높다" 가 먼저 보이게
+    표 위에 두세 문장을 둔다. 사실은 AI 서버(fast-api-ai)가 이 값으로 정해 둔 규칙대로 뽑고(틀 문장, 곧바로 온다),
+    그다음 작은 언어 모델이 그 사실만으로 문장을 다듬는다(CPU 에서 10 ~ 30초). 다듬은 문장은 서버가 숫자 · 이름을
+    사실과 대조해 통과한 것만 보내므로, 오지 않으면 틀 문장이 그대로 남는다.
+    **숫자와 단지 이름만 보낸다** — 메모 · 한 줄평 · 중개사는 싣지 않는다. 가격을 예측하는 말은 서버가 막는다.
+  */
+  const nameCount = {};
+  rows.forEach((r) => {
+    const n = r.item.apt_nm || r.item.apt_seq;
+    nameCount[n] = (nameCount[n] || 0) + 1;
+  });
+  const summaryPayload = rows
+    .filter((r) => r.detail)
+    .map((r) => {
+      const base = r.item.apt_nm || r.item.apt_seq;
+      // 이름이 같은 단지가 둘이면 동 이름을 붙인다(문장에서 가려 읽을 수 있게)
+      const name = (nameCount[base] > 1 && r.item.umd_nm ? `${base}(${r.item.umd_nm})` : base).slice(0, 40);
+      const review = r.review;
+      const scores = {};
+      if (review) {
+        REVIEW_ITEMS.forEach((it) => {
+          const v = Number(review[it.key]);
+          if (v >= 1 && v <= 5) scores[it.label] = v;
+        });
+      }
+      const listing = listingOf(r);
+      const gap =
+        listing && Number(listing.asking_ref_count) > 0 && listing.asking_gap_pct != null
+          ? Number(listing.asking_gap_pct)
+          : null;
+      return {
+        name,
+        pyeong: r.pyeong ? Math.round(r.pyeong) : null,
+        avg_amount: r.avgAmount ? Math.round(r.avgAmount) : null,
+        trade_available: r.tradeAvailable,
+        build_year: r.buildYear || null,
+        deal_count: r.dealCount || null,
+        score_avg: review && review.score_avg != null ? Number(review.score_avg) : null,
+        scores: Object.keys(scores).length ? scores : null,
+        asking_gap_pct: Number.isFinite(gap) ? gap : null,
+      };
+    });
+  const summaryKey = !loading && summaryPayload.length >= 2 ? JSON.stringify(summaryPayload) : "";
+
+  useEffect(() => {
+    if (!summaryKey) {
+      setSummary(null);
+      setSummaryState(loading ? "loading" : "off");
+      return undefined;
+    }
+    let alive = true;
+    const complexes = JSON.parse(summaryKey);
+    setSummaryState("loading");
+    fetchCompareSummary(propertyType, complexes, false)
+      .then((data) => {
+        if (!alive) return undefined;
+        if (!data || !data.summary) {
+          // 견줄 값이 모자라면(NOT_ENOUGH) 칸을 그리지 않는다
+          setSummary(null);
+          setSummaryState("off");
+          return undefined;
+        }
+        setSummary({ text: data.summary, by: data.by, facts: data.facts || [] });
+        setSummaryState("refining");
+        return fetchCompareSummary(propertyType, complexes, true)
+          .then((better) => {
+            if (!alive) return;
+            if (better && better.by === "llm" && better.summary) {
+              setSummary({ text: better.summary, by: "llm", facts: better.facts || [] });
+            }
+            setSummaryState("done");
+          })
+          .catch(() => alive && setSummaryState("done"));
+      })
+      .catch(() => {
+        // AI 서버가 없거나 옛 판이면(404 · 503) 칸만 빠진다 — 비교 표는 그대로다
+        if (!alive) return;
+        setSummary(null);
+        setSummaryState("off");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [loading, propertyType, summaryKey]);
+
+  /*
     보고서는 **보고 있는 순서 그대로** 뽑는다. 단지별 임장 기록(점수 · 첨부)은 여기서 들고
     있지 않으므로 보고서 쪽이 단지마다 한 번씩 받아 온다 — **새 API 는 만들지 않았다.**
   */
@@ -210,6 +301,47 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
         {error && <div style={errorStyle}>{error}</div>}
 
         <div style={scrollStyle}>
+          {summaryState !== "off" && (
+            <div style={summaryBoxStyle} aria-live="polite">
+              <div style={summaryHeadStyle}>
+                <span style={summaryTitleStyle}>한눈에 보기</span>
+                {summary ? (
+                  <span style={summary.by === "llm" ? summaryBadgeAiStyle : summaryBadgeStyle}>
+                    {summary.by === "llm" ? "AI가 다듬은 문장" : "표에서 뽑은 문장"}
+                  </span>
+                ) : null}
+                {summaryState === "refining" ? (
+                  <span style={summaryHintStyle}>AI가 문장을 다듬는 중…</span>
+                ) : null}
+                {summary && summary.facts.length > 0 ? (
+                  <button
+                    type="button"
+                    style={summaryFactsButtonStyle}
+                    onClick={() => setShowFacts((v) => !v)}
+                    aria-expanded={showFacts}
+                  >
+                    {showFacts ? "근거 접기" : `근거 ${summary.facts.length}개`}
+                  </button>
+                ) : null}
+              </div>
+              <p style={summary ? summaryTextStyle : summaryWaitStyle}>
+                {summary ? summary.text : "요약을 만드는 중…"}
+              </p>
+              {showFacts && summary ? (
+                <ul style={summaryFactsStyle}>
+                  {summary.facts.map((fact, i) => (
+                    <li key={i}>{fact}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {summary && summary.by === "llm" ? (
+                <p style={summaryNoteStyle}>
+                  이 서버에서 직접 돌리는 작은 언어 모델(Qwen3)이 표의 값만으로 쓴 문장입니다. 숫자와 단지 이름이
+                  표와 같은지 검사했지만, 정할 때는 아래 표를 함께 보세요.
+                </p>
+              ) : null}
+            </div>
+          )}
           <table style={tableStyle}>
             <thead>
               <tr>
@@ -531,6 +663,73 @@ const errorStyle = {
 };
 
 const scrollStyle = { overflow: "auto", padding: "0.4rem 1.1rem 0" };
+
+/* 비교 요약(2026-12-28). 표 위에 서는 상자 — 표와 같은 면(raised)에 테두리만 둔다 */
+const summaryBoxStyle = {
+  margin: "0.5rem 0 0.6rem",
+  padding: "0.7rem 0.85rem",
+  borderRadius: "10px",
+  background: colors.raised,
+  border: `1px solid ${colors.line}`,
+};
+
+const summaryHeadStyle = {
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: "0.4rem",
+  marginBottom: "0.35rem",
+};
+
+const summaryTitleStyle = { fontSize: "0.8rem", fontWeight: 700, color: colors.text };
+
+const summaryBadgeStyle = {
+  fontSize: "0.68rem",
+  fontWeight: 600,
+  padding: "0.08rem 0.45rem",
+  borderRadius: "999px",
+  border: `1px solid ${colors.line}`,
+  color: colors.textFaint,
+};
+
+const summaryBadgeAiStyle = {
+  ...summaryBadgeStyle,
+  border: `1px solid ${colors.accentBar}`,
+  background: colors.accentSoft,
+  color: colors.accent,
+};
+
+const summaryHintStyle = { fontSize: "0.7rem", color: colors.textFaint };
+
+const summaryFactsButtonStyle = {
+  ...ghostButton,
+  marginLeft: "auto",
+  fontSize: "0.7rem",
+  padding: "0.15rem 0.5rem",
+};
+
+const summaryTextStyle = {
+  margin: 0,
+  fontSize: "0.85rem",
+  lineHeight: 1.65,
+  color: colors.textSoft,
+  wordBreak: "keep-all",
+  overflowWrap: "anywhere",
+};
+
+const summaryWaitStyle = { ...summaryTextStyle, color: colors.textFaint };
+
+const summaryFactsStyle = {
+  margin: "0.5rem 0 0",
+  paddingLeft: "1.1rem",
+  fontSize: "0.76rem",
+  lineHeight: 1.6,
+  color: colors.textFaint,
+  wordBreak: "keep-all",
+  overflowWrap: "anywhere",
+};
+
+const summaryNoteStyle = { margin: "0.45rem 0 0", fontSize: "0.68rem", lineHeight: 1.5, color: colors.textFaint };
 
 const tableStyle = {
   width: "100%",
