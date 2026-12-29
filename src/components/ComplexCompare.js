@@ -102,12 +102,6 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
           ? Number(detail.rent_count)
           : null,
       buildYear: detail ? Number(detail.build_year) || 0 : 0,
-      // 단지 정보(K-apt, 2026-12-28). 못 맞춘 단지는 null 이라 "-" 로 보인다
-      households: detail && detail.kapt ? Number(detail.kapt.households) || 0 : 0,
-      parkingPer:
-        detail && detail.kapt && detail.kapt.parking_per_household != null
-          ? Number(detail.kapt.parking_per_household)
-          : null,
       note: notes[item.apt_seq] || "",
       // 임장 기록(2026-12-01). 표가 없거나 안 매겼으면 undefined 다.
       review: (reviews || {})[item.apt_seq] || null,
@@ -123,7 +117,6 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
   const cheapest = best(rows.map((r) => r.avgAmount), "min");
   const newest = best(rows.map((r) => r.buildYear), "max");
   const busiest = best(rows.map((r) => r.dealCount), "max");
-  const mostParking = best(rows.map((r) => r.parkingPer), "max");
   // 점수는 높은 쪽이 좋다. 한 명만 매겼으면 견줄 것이 없어 표시하지 않는다(best 가 그렇게 돈다).
   /*
     호가는 **싼 쪽이 좋다**(평균 매매가와 같은 규칙). 평형이 제각각이면 견주기 어렵지만,
@@ -452,22 +445,6 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
                 highlight={(r) => r.buildYear === newest}
                 render={(r) => (r.buildYear ? `${r.buildYear}년` : "-")}
               />
-              {/* 세대수는 많다고 좋은 것이 아니라 표시만, 세대당 주차는 많을수록 낫다고 보아 표시한다 */}
-              {rows.some((r) => r.households > 0) && (
-                <Row
-                  label="세대수"
-                  rows={rows}
-                  render={(r) => (r.households ? `${formatCount(r.households)}세대` : "-")}
-                />
-              )}
-              {rows.some((r) => r.parkingPer != null) && (
-                <Row
-                  label="세대당 주차"
-                  rows={rows}
-                  highlight={(r) => r.parkingPer != null && r.parkingPer === mostParking}
-                  render={(r) => (r.parkingPer != null ? `${r.parkingPer.toFixed(2)}대` : "-")}
-                />
-              )}
               <Row
                 label="매매 거래"
                 rows={rows}
