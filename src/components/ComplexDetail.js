@@ -25,6 +25,7 @@ import { VisitPlanButton } from "./VisitPlans";
 import DealList, { ScrollTable, toJeonseEquivalent } from "./DealList";
 import SimilarComplexes from "./SimilarComplexes";
 import ComparePicker from "./ComparePicker";
+import KaptInfo from "./KaptInfo";
 
 /**
  * 거래 내역을 한 번에 받아 오는 건수(2026-11-11).
@@ -192,7 +193,11 @@ function ComplexDetail({
   const bodyRef = useRef(null);
   // 비슷한 단지는 아파트 · 오피스텔 · 연립 · 다세대(2026-12-24). 단독 · 다가구(…-S…)는 읍면동 대표 핀이라 견줄 단지가 없다.
   const similarAvailable = canCompareSimilar(propertyType, aptSeq);
-  const tabs = DETAIL_TABS.filter((t) => t.key !== "similar" || similarAvailable);
+  // 단지 정보(K-apt)가 붙은 단지는 "주변" 탭 이름을 "단지 · 주변" 으로 — 무엇이 들어 있는지 이름에서 보이게(2026-12-28)
+  const hasKapt = Boolean(detail && detail.kapt);
+  const tabs = DETAIL_TABS.filter((t) => t.key !== "similar" || similarAvailable).map((t) =>
+    t.key === "nearby" && hasKapt ? { ...t, label: "단지 · 주변" } : t
+  );
   const activeTab = tabs.some((t) => t.key === tab) ? tab : "price";
   const pickTab = (key) => {
     setTab(key);
@@ -434,7 +439,15 @@ function ComplexDetail({
           <div style={metaRowStyle}>
           <span style={addressStyle}>
             {detail
-              ? [detail.umd_nm, detail.jibun, detail.build_year ? `${detail.build_year}년 준공` : ""]
+              ? [
+                  detail.umd_nm,
+                  detail.jibun,
+                  detail.build_year ? `${detail.build_year}년 준공` : "",
+                  // 세대수(K-apt, 2026-12-28) — 단지 규모를 머리말에서 바로 본다
+                  detail.kapt && Number(detail.kapt.households) > 0
+                    ? `${Number(detail.kapt.households).toLocaleString("ko-KR")}세대`
+                    : "",
+                ]
                   .filter(Boolean)
                   .join(" · ")
               : /* 읍면동은 핀에서 이미 받은 값이라 기다릴 필요가 없다 — 머리말이 바로 의미를 갖는다 */
@@ -993,6 +1006,8 @@ function ComplexDetail({
 
           {activeTab === "nearby" && (
             <>
+          {/* 단지 정보(K-apt, 2026-12-28) — 세대수 · 주차 · 난방 · 시공사. 못 맞춘 단지는 그리지 않는다 */}
+          <KaptInfo kapt={detail && detail.kapt} />
           {/*
             **주변 환경**(2026-12-09) — 학교는 초·중·고를 나눠 이름까지 보여 준다.
             "초등학교를 품은 아파트" 인지는 개수가 아니라 **어느 학교가 몇 m 인지**로만 안다.
@@ -1111,7 +1126,8 @@ const detailTabStyle = {
   cursor: "pointer",
 };
 
-const detailTabOnStyle = { ...detailTabStyle, color: colors.text, borderBottomColor: colors.accent };
+// 밑줄은 줄임 속성째로 바꾼다 — borderBottomColor 만 바꾸면 React 가 줄임 · 낱 속성을 섞었다고 경고한다(2026-12-28)
+const detailTabOnStyle = { ...detailTabStyle, color: colors.text, borderBottom: `2px solid ${colors.accent}` };
 
 const hiddenStyle = { display: "none" };
 
