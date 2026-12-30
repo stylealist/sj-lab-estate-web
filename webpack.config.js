@@ -2,10 +2,19 @@ const path = require("path");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
 
 module.exports = {
-  entry: "./src/index.js",
+  /*
+    두 페이지다(2026-12-30). `main` 은 지금까지의 사이트(로그인 확인 코드가 든 index.html),
+    `share` 는 링크로 받은 임장 보고서(`share.html`, 로그인 없이 연다). 공유 페이지에 사이트 번들을
+    싣지 않으려고 입구를 나눴다.
+  */
+  entry: {
+    main: "./src/index.js",
+    share: "./src/share.js",
+  },
   output: {
     path: path.resolve(__dirname, "build"),
-    filename: "bundle.js",
+    // 사이트 번들 이름은 그대로 bundle.js 다 — 배포 확인(Jenkins · check-prod-sites)이 이 이름을 본다
+    filename: (pathData) => (pathData.chunk.name === "main" ? "bundle.js" : "[name].js"),
     /*
       떼어 낸 조각(지금은 CCTV 재생용 `hls.js` 하나)의 파일 이름.
       **해시를 붙이지 않는다** — 정적 배포가 폴더를 통째로 덮어쓰는 방식이라 이름이 매번
@@ -46,6 +55,14 @@ module.exports = {
     new HtmlWebpackPlugin({
       template: "./public/index.html",
       favicon: "./public/favicon.svg",
+      chunks: ["main"],
+    }),
+    // 링크로 받은 임장 보고서. **로그인 확인 코드가 없는 틀**을 쓴다(계정 없는 사람이 연다)
+    new HtmlWebpackPlugin({
+      template: "./public/share.html",
+      filename: "share.html",
+      favicon: "./public/favicon.svg",
+      chunks: ["share"],
     }),
   ],
   devServer: {

@@ -1,5 +1,5 @@
 import { fetchReview, fetchReviewFileBlob, formatManwon } from "../api";
-import { REVIEW_ITEMS } from "./VisitReview";
+import { REVIEW_ITEMS } from "../reviewItems";
 import { askingRef, listingPlace, listingsOf } from "../askingRef";
 
 /*
@@ -405,6 +405,61 @@ function openBlank(title) {
   return win;
 }
 
+/** 새 창 보고서의 단추 줄. 공유 페이지는 창을 닫을 일이 없어 인쇄만 둔다. */
+const BAR_POPUP =
+  '<button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>' +
+  '<button type="button" onclick="window.close()">닫기</button>';
+const BAR_SHARED =
+  '<button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>';
+
+/**
+ * 보고서 한 장의 틀(머리말 띠 · 본문 · 꼬리말). 새 창 보고서 둘과 공유 페이지가 함께 쓴다
+ * (2026-12-30) — 세 벌로 두면 색과 여백이 갈린다.
+ */
+function pageHtml({ docTitle, kicker, h1, meta, stamp, main, footLeft, footRight, bar }) {
+  return `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>${esc(docTitle)}</title>
+<style>
+${STYLES}</style></head>
+<body>
+  <div class="bar">${bar}</div>
+
+  <div class="sheet">
+  <header class="band">
+    <div class="band-in">
+      <div>
+        <div class="kicker">${esc(kicker)}</div>
+        <h1>${esc(h1)}</h1>
+        <div class="meta">${esc(meta)}</div>
+      </div>
+      <div class="stamp">${stamp}</div>
+    </div>
+  </header>
+
+  <main class="page">
+  ${main}
+  </main>
+
+  <footer>
+    <span>${esc(footLeft)}</span>
+    <span>${esc(footRight)}</span>
+  </footer>
+  </div>
+</body></html>`;
+}
+
+function stampHtml(visited, madeLabel, madeDate) {
+  return `다녀온 날 <b>${esc(visited || "-")}</b><br>${esc(madeLabel)} <b>${esc(madeDate || "-")}</b>`;
+}
+
+/** 한 단지짜리 본문. */
+function singleMain({ review, note, shots, videoCount, photoTotal }) {
+  return blocks({ review, note, shots, videoCount, photoTotal, cap: MAX_PHOTOS });
+}
+
 /**
  * 보고서를 새 창에 그리고 인쇄 창을 띄운다.
  *
@@ -423,45 +478,17 @@ export async function openVisitReport({ aptSeq, complex, review, files, note }) 
   const { shots, videoCount, photoTotal } = await loadShots(aptSeq, files, MAX_PHOTOS);
   if (win.closed) return "";
 
-  const meta = metaOf(complex);
-
-  const html = `<!doctype html>
-<html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>임장 보고서 · ${esc(complex.aptNm || aptSeq)}</title>
-<style>
-${STYLES}</style></head>
-<body>
-  <div class="bar">
-    <button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>
-    <button type="button" onclick="window.close()">닫기</button>
-  </div>
-
-  <div class="sheet">
-  <header class="band">
-    <div class="band-in">
-      <div>
-        <div class="kicker">SJ 임장 노트 · 임장 보고서</div>
-        <h1>${esc(complex.aptNm || aptSeq)}</h1>
-        <div class="meta">${esc(meta || "주소 정보 없음")}</div>
-      </div>
-      <div class="stamp">
-        다녀온 날 <b>${esc((review && review.visit_date) || "-")}</b><br>
-        작성한 날 <b>${esc(today())}</b>
-      </div>
-    </div>
-  </header>
-
-  <main class="page">
-  ${blocks({ review, note, shots, videoCount, photoTotal, cap: MAX_PHOTOS })}
-  </main>
-
-  <footer>
-    <span>SJ 임장 노트에서 뽑았습니다</span>
-    <span>${esc(aptSeq)}</span>
-  </footer>
-  </div>
-</body></html>`;
+  const html = pageHtml({
+    docTitle: `임장 보고서 · ${complex.aptNm || aptSeq}`,
+    kicker: "SJ 임장 노트 · 임장 보고서",
+    h1: complex.aptNm || aptSeq,
+    meta: metaOf(complex) || "주소 정보 없음",
+    stamp: stampHtml(review && review.visit_date, "작성한 날", today()),
+    main: singleMain({ review, note, shots, videoCount, photoTotal }),
+    footLeft: "SJ 임장 노트에서 뽑았습니다",
+    footRight: aptSeq,
+    bar: BAR_POPUP,
+  });
 
   win.document.open();
   win.document.write(html);
@@ -470,47 +497,11 @@ ${STYLES}</style></head>
 }
 
 /**
- * 여러 단지를 **한 보고서**로 뽑는다(2026-12-08 사용자 요청).
+ * 여러 단지짜리 본문 — 표지(나란히 비교) + 단지마다 한 쪽.
  *
- * <p>발품은 하루에 서너 곳을 돌지만 보고서는 한 단지만 나왔다 — "오늘 본 곳" 을 한 장으로
- * 묶지 못하면 결국 사람이 여러 장을 들고 견줘야 한다.
- *
- * <p><b>새 API 를 만들지 않았다.</b> 단지마다 이미 있는 임장 기록 조회
- * (`GET /member/reviews/{aptSeq}`)를 부르면 점수와 첨부 목록이 함께 온다.
- *
- * <p><b>표지에 단지를 나란히 세운다.</b> 화면의 비교 창과 같은 모양이라, 쪽을 넘기지 않고도
- * 어디가 나았는지 먼저 보인다. 그 뒤에 단지마다 한 쪽씩 붙는다.
- *
- * <p><b>사진은 단지당 4장까지다.</b> 한 단지짜리(8장)보다 적다 — 네 단지면 사진만 32장이라
- * 받는 데도 오래 걸리고 글자로 바꾼 보고서가 수십 MB 가 된다.
- *
- * @returns {Promise<string>} 빈 문자열이면 성공, 아니면 사용자에게 보여 줄 까닭
+ * @param parts `[{entry:{aptSeq, complex, note}, review, shots, videoCount, photoTotal}]`
  */
-export async function openVisitReportBundle({ entries }) {
-  const list = (entries || []).filter((entry) => entry && entry.aptSeq);
-  if (list.length === 0) return "담을 단지가 없습니다.";
-
-  const win = openBlank("임장 보고서");
-  if (!win) return "팝업이 막혀 있습니다. 이 사이트의 팝업을 허용해 주세요.";
-
-  const parts = [];
-  for (const entry of list) {
-    /*
-      **한 단지를 못 받아도 나머지는 담는다.** 보고서가 통째로 날아가는 것보다
-      "이 단지는 기록을 불러오지 못했습니다" 가 낫다.
-    */
-    let data = null;
-    try {
-      data = await fetchReview(entry.aptSeq);
-    } catch (e) {
-      data = null;
-    }
-    const review = data && data.saved ? data : null;
-    const media = await loadShots(entry.aptSeq, (data && data.files) || [], MAX_PHOTOS_BUNDLE);
-    parts.push({ entry, review, ...media });
-    if (win.closed) return "";
-  }
-
+function bundleMain(parts) {
   const avgOf = (review) => {
     const scored = REVIEW_ITEMS.filter((item) => Number(review && review[item.key]) > 0);
     if (scored.length === 0) return null;
@@ -599,63 +590,158 @@ export async function openVisitReportBundle({ entries }) {
     )
     .join("");
 
+  return cover + sections;
+}
+
+/** 묶음의 다녀온 날 — 하루면 그날, 여러 날이면 "첫날 ~ 끝날". */
+function visitSpan(parts) {
   const visited = parts
     .map((part) => part.review && part.review.visit_date)
     .filter(Boolean)
     .sort();
-  const span =
-    visited.length === 0
-      ? "-"
-      : visited[0] === visited[visited.length - 1]
-      ? visited[0]
-      : `${visited[0]} ~ ${visited[visited.length - 1]}`;
+  if (visited.length === 0) return "-";
+  return visited[0] === visited[visited.length - 1]
+    ? visited[0]
+    : `${visited[0]} ~ ${visited[visited.length - 1]}`;
+}
 
-  const html = `<!doctype html>
-<html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>임장 보고서 · ${parts.length}개 단지</title>
-<style>
-${STYLES}</style></head>
-<body>
-  <div class="bar">
-    <button type="button" class="go" onclick="window.print()">인쇄 · PDF 저장</button>
-    <button type="button" onclick="window.close()">닫기</button>
-  </div>
+/**
+ * 여러 단지를 **한 보고서**로 뽑는다(2026-12-08 사용자 요청).
+ *
+ * <p>발품은 하루에 서너 곳을 돌지만 보고서는 한 단지만 나왔다 — "오늘 본 곳" 을 한 장으로
+ * 묶지 못하면 결국 사람이 여러 장을 들고 견줘야 한다.
+ *
+ * <p><b>새 API 를 만들지 않았다.</b> 단지마다 이미 있는 임장 기록 조회
+ * (`GET /member/reviews/{aptSeq}`)를 부르면 점수와 첨부 목록이 함께 온다.
+ *
+ * <p><b>표지에 단지를 나란히 세운다.</b> 화면의 비교 창과 같은 모양이라, 쪽을 넘기지 않고도
+ * 어디가 나았는지 먼저 보인다. 그 뒤에 단지마다 한 쪽씩 붙는다.
+ *
+ * <p><b>사진은 단지당 4장까지다.</b> 한 단지짜리(8장)보다 적다 — 네 단지면 사진만 32장이라
+ * 받는 데도 오래 걸리고 글자로 바꾼 보고서가 수십 MB 가 된다.
+ *
+ * @returns {Promise<string>} 빈 문자열이면 성공, 아니면 사용자에게 보여 줄 까닭
+ */
+export async function openVisitReportBundle({ entries }) {
+  const list = (entries || []).filter((entry) => entry && entry.aptSeq);
+  if (list.length === 0) return "담을 단지가 없습니다.";
 
-  <div class="sheet">
-  <header class="band">
-    <div class="band-in">
-      <div>
-        <div class="kicker">SJ 임장 노트 · 임장 보고서</div>
-        <h1>${parts.length}개 단지</h1>
-        <div class="meta">${parts
-          .map((part) => esc(part.entry.complex.aptNm || part.entry.aptSeq))
-          .join(" · ")}</div>
-      </div>
-      <div class="stamp">
-        다녀온 날 <b>${esc(span)}</b><br>
-        작성한 날 <b>${esc(today())}</b>
-      </div>
-    </div>
-  </header>
+  const win = openBlank("임장 보고서");
+  if (!win) return "팝업이 막혀 있습니다. 이 사이트의 팝업을 허용해 주세요.";
 
-  <main class="page">
-  ${cover}
-  ${sections}
-  </main>
+  const parts = [];
+  for (const entry of list) {
+    /*
+      **한 단지를 못 받아도 나머지는 담는다.** 보고서가 통째로 날아가는 것보다
+      "이 단지는 기록을 불러오지 못했습니다" 가 낫다.
+    */
+    let data = null;
+    try {
+      data = await fetchReview(entry.aptSeq);
+    } catch (e) {
+      data = null;
+    }
+    const review = data && data.saved ? data : null;
+    const media = await loadShots(entry.aptSeq, (data && data.files) || [], MAX_PHOTOS_BUNDLE);
+    parts.push({ entry, review, ...media });
+    if (win.closed) return "";
+  }
 
-  <footer>
-    <span>SJ 임장 노트에서 뽑았습니다</span>
-    <span>${parts.length}개 단지</span>
-  </footer>
-  </div>
-</body></html>`;
+  const html = pageHtml({
+    docTitle: `임장 보고서 · ${parts.length}개 단지`,
+    kicker: "SJ 임장 노트 · 임장 보고서",
+    h1: `${parts.length}개 단지`,
+    meta: parts.map((part) => part.entry.complex.aptNm || part.entry.aptSeq).join(" · "),
+    stamp: stampHtml(visitSpan(parts), "작성한 날", today()),
+    main: bundleMain(parts),
+    footLeft: "SJ 임장 노트에서 뽑았습니다",
+    footRight: `${parts.length}개 단지`,
+    bar: BAR_POPUP,
+  });
 
   if (win.closed) return "";
   win.document.open();
   win.document.write(html);
   win.document.close();
   return "";
+}
+
+/**
+ * **링크로 받은 사람이 보는 보고서**(2026-12-30, `share.js`).
+ *
+ * <p>새 창 보고서와 **같은 틀 · 같은 본문**이다. 다른 점은 둘이다.
+ * <ul>
+ *   <li>사진을 글자로 바꾸지 않고 **주소로 건다** — 링크 값만으로 받을 수 있는 사진 주소
+ *       (`/estate/share/{token}/files/...`)를 서버가 열어 둔다. 받는 사람에게는 출입증이 없다.</li>
+ *   <li>단추는 인쇄 하나다. 머리말의 날은 "공유한 날" 이다.</li>
+ * </ul>
+ *
+ * @param data   `GET /estate/share/{token}` 응답 `{title, shared_at, parts:[{complex, review, photos, video_count, note}]}`
+ * @param photoUrl `(aptSeq, fileId) => 주소`
+ */
+export function sharedReportHtml(data, photoUrl) {
+  const parts = ((data && data.parts) || []).map((part) => {
+    const c = part.complex || {};
+    const photos = part.photos || [];
+    const cap = (data.parts || []).length > 1 ? MAX_PHOTOS_BUNDLE : MAX_PHOTOS;
+    return {
+      entry: {
+        aptSeq: c.apt_seq,
+        complex: {
+          aptNm: c.apt_nm,
+          sggNm: c.sgg_nm,
+          umdNm: c.umd_nm,
+          jibun: c.jibun,
+          buildYear: c.build_year,
+        },
+        note: part.note || "",
+      },
+      review: part.review || null,
+      shots: photos
+        .slice(0, cap)
+        .map((photo) => ({ url: esc(photoUrl(c.apt_seq, photo.file_id)), caption: photo.caption || "" })),
+      videoCount: Number(part.video_count) || 0,
+      photoTotal: photos.length,
+    };
+  });
+  const title = (data && data.title) || "";
+  const kicker = title ? `SJ 임장 노트 · ${title}` : "SJ 임장 노트 · 함께 보는 임장 보고서";
+  const sharedAt = (data && data.shared_at) || "";
+  if (parts.length === 1) {
+    const part = parts[0];
+    const complex = part.entry.complex;
+    return pageHtml({
+      docTitle: `임장 보고서 · ${complex.aptNm || part.entry.aptSeq}`,
+      kicker,
+      h1: complex.aptNm || part.entry.aptSeq,
+      meta: metaOf(complex) || "주소 정보 없음",
+      stamp: stampHtml(part.review && part.review.visit_date, "공유한 날", sharedAt),
+      main: part.review || part.shots.length
+        ? singleMain({
+            review: part.review,
+            note: part.entry.note,
+            shots: part.shots,
+            videoCount: part.videoCount,
+            photoTotal: part.photoTotal,
+          })
+        : '<p class="empty">아직 남긴 임장 기록이 없습니다.</p>' +
+          (part.entry.note ? `<h2>메모</h2><p class="quote">${esc(part.entry.note)}</p>` : ""),
+      footLeft: "SJ 임장 노트에서 공유한 보고서입니다",
+      footRight: "sj-lab.co.kr",
+      bar: BAR_SHARED,
+    });
+  }
+  return pageHtml({
+    docTitle: `임장 보고서 · ${parts.length}개 단지`,
+    kicker,
+    h1: `${parts.length}개 단지`,
+    meta: parts.map((part) => part.entry.complex.aptNm || part.entry.aptSeq).join(" · "),
+    stamp: stampHtml(visitSpan(parts), "공유한 날", sharedAt),
+    main: bundleMain(parts),
+    footLeft: "SJ 임장 노트에서 공유한 보고서입니다",
+    footRight: "sj-lab.co.kr",
+    bar: BAR_SHARED,
+  });
 }
 
 export default openVisitReport;

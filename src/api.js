@@ -469,6 +469,36 @@ export const deleteReviewFile = (aptSeq, fileId) =>
   send("DELETE", `/member/reviews/${encodeURIComponent(aptSeq)}/files/${fileId}`);
 
 /** 로그인했는지 — 토큰이 있는지로만 본다(확인은 서버가 한다). */
+/*
+  임장 보고서 같이 보기(2026-12-30). 주인은 로그인해서 링크를 만들고 · 보고 · 끈다.
+  링크를 받은 사람은 **출입증 없이** 본다 — 링크 값(32자 난수)이 곧 열쇠다.
+*/
+export const createShare = (items, title) => send("POST", "/member/shares", { items, title });
+export const fetchShares = () => get("/member/shares");
+export const revokeShare = (shareId) => send("DELETE", `/member/shares/${shareId}`);
+export const fetchSharedReport = (token) =>
+  get(`/share/${encodeURIComponent(token)}`, null, { noAuth: true });
+
+/** 링크로 받은 사람이 사진을 받는 주소(`<img src>` 에 바로 건다). */
+export function sharePhotoUrl(token, aptSeq, fileId) {
+  return (
+    getApiBaseUrl() +
+    PREFIX +
+    `/share/${encodeURIComponent(token)}/files/${encodeURIComponent(aptSeq)}/${encodeURIComponent(fileId)}`
+  );
+}
+
+/**
+ * 보낼 링크. 지금 사이트가 놓인 폴더의 `share.html` 이다(운영 `sj-lab.co.kr/estate/share.html`).
+ * 링크 값은 **주소 끝 `#` 뒤**에 둔다 — `#` 뒤는 서버 기록 · 다른 사이트로 넘어가는 주소(referrer)에
+ * 실리지 않는다.
+ */
+export function shareLink(token) {
+  const base = window.location.href.split("#")[0].split("?")[0];
+  const dir = base.endsWith("/") ? base : base.replace(/[^/]*$/, "");
+  return `${dir}share.html#t=${encodeURIComponent(token)}`;
+}
+
 export function isLoggedIn() {
   return Boolean(window.SjLabAuth && window.SjLabAuth.getToken());
 }

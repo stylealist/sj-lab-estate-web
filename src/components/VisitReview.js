@@ -17,6 +17,9 @@ import { colors, input, primaryButton } from "../theme";
 import { sheetBody, sheetFoot, sheetFrame, sheetHead } from "../sheetLayout";
 import DateCalendar, { describeYmd } from "./DateCalendar";
 import { openVisitReport } from "./visitReport";
+import { REVIEW_ITEMS } from "../reviewItems";
+import ShareLinkButton from "./ShareLinkButton";
+import { useShareReady } from "../shareReady";
 import { ASKING_TONE_COLOR, askingRef, listingsOf } from "../askingRef";
 import PriceHistory from "./PriceHistory";
 
@@ -39,18 +42,9 @@ import PriceHistory from "./PriceHistory";
   안 난다 — "주차 빡빡함" 이 어느 정도였는지는 사진 한 장이 글 열 줄보다 빠르다.
 */
 
-/*
-  **주차는 나중에 더한 항목이다**(2026-12-02). 컬럼이 아직 없는 DB 에서는 서버가 빼고
-  돌려주므로, 화면도 `extraReady` 일 때만 입력칸을 그린다. 보여 주는 쪽(비교 창·마이페이지)은
-  값이 있는 기록에만 줄을 그려 자연히 숨겨진다.
-*/
-export const REVIEW_ITEMS = [
-  { key: "score_traffic", label: "교통" },
-  { key: "score_school", label: "학군" },
-  { key: "score_quiet", label: "소음" },
-  { key: "score_manage", label: "관리" },
-  { key: "score_parking", label: "주차", extra: true },
-];
+// 점수 항목은 `src/reviewItems.js` 에 있다(공유 보고서 번들이 이 화면을 끌고 가지 않게, 2026-12-30).
+// 다른 화면이 여기서 가져다 쓰므로 그대로 내보낸다.
+export { REVIEW_ITEMS };
 
 const PHOTO_MAX_MB = 10;
 const VIDEO_MAX_MB = 30;
@@ -220,6 +214,7 @@ function VisitReview({
   const videoInputRef = useRef(null);
 
   const enabled = reviewReady && Boolean(aptSeq) && isLoggedIn();
+  const shareReady = useShareReady();
 
   const applyRow = useCallback((data) => {
     const saved = data && data.saved;
@@ -733,6 +728,28 @@ function VisitReview({
               >
                 {reporting ? "만드는 중…" : "보고서"}
               </button>
+              {/*
+                링크로 공유(2026-12-30). 링크는 **저장한 기록**을 보여 주므로 저장된 기록이 있을 때만 둔다
+                — 적다 만 값을 링크로 보낸 줄 알면 받은 사람이 다른 것을 본다.
+              */}
+              {shareReady && row && (
+                <ShareLinkButton
+                  items={[
+                    {
+                      apt_seq: aptSeq,
+                      property_type: propertyType || "apt",
+                      apt_nm: complex && complex.aptNm,
+                      sgg_nm: complex && complex.sggNm,
+                      umd_nm: complex && complex.umdNm,
+                      jibun: complex && complex.jibun,
+                      build_year: complex && complex.buildYear,
+                    },
+                  ]}
+                  label="링크 공유"
+                  style={cancelStyle}
+                  onError={setError}
+                />
+              )}
               <button type="button" style={cancelStyle} onClick={() => setOpen(false)} disabled={saving}>
                 닫기
               </button>

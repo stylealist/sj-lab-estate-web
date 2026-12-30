@@ -12,6 +12,8 @@ import { colors, ghostButton, hint, primaryButton } from "../theme";
 import { REVIEW_ITEMS, Stars } from "./VisitReview";
 import { ASKING_TONE_COLOR, askingRef, listingPlace, listingsOf, pickListing } from "../askingRef";
 import { openVisitReportBundle } from "./visitReport";
+import ShareLinkButton from "./ShareLinkButton";
+import { useShareReady } from "../shareReady";
 
 /**
  * 단지 비교 — 관심 단지 2~4개를 <b>나란히</b> 놓고 본다.
@@ -237,6 +239,18 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
     보고서는 **보고 있는 순서 그대로** 뽑는다. 단지별 임장 기록(점수 · 첨부)은 여기서 들고
     있지 않으므로 보고서 쪽이 단지마다 한 번씩 받아 온다 — **새 API 는 만들지 않았다.**
   */
+  // 링크 공유에 담을 단지(2026-12-30). 보고서 머리말과 같은 값이다 — 서버는 이 글을 그대로 머리말에 쓴다
+  const shareReady = useShareReady();
+  const shareItems = rows.map((row) => ({
+    apt_seq: row.item.apt_seq,
+    property_type: propertyType,
+    apt_nm: row.item.apt_nm,
+    sgg_nm: (row.detail && row.detail.sgg_nm) || row.item.sgg_nm,
+    umd_nm: row.item.umd_nm || (row.detail && row.detail.umd_nm),
+    jibun: row.detail && row.detail.jibun,
+    build_year: row.detail && row.detail.build_year,
+  }));
+
   const makeReport = () => {
     if (reporting) return;
     setReporting(true);
@@ -292,6 +306,18 @@ function ComplexCompare({ propertyType, items, notes, reviews, onClose }) {
             >
               {reporting ? "만드는 중…" : "보고서로 뽑기"}
             </button>
+            {/*
+              **같은 보고서를 링크로 나눈다**(2026-12-30). 계정 없는 가족 · 친구도 링크 하나로 본다.
+              보고서로 뽑기와 같은 단지 · 같은 순서다. 공유 표가 없으면 버튼을 그리지 않는다.
+            */}
+            {shareReady && (
+              <ShareLinkButton
+                items={shareItems}
+                style={shareStyle}
+                busyStyle={shareBusyStyle}
+                onError={setError}
+              />
+            )}
             <button type="button" style={closeStyle} onClick={onClose} aria-label="닫기">
               ✕
             </button>
@@ -642,6 +668,15 @@ const reportStyle = {
 };
 
 const reportBusyStyle = { ...reportStyle, opacity: 0.6, cursor: "default" };
+
+// 꽉 찬 버튼은 한 화면에 하나다 — 공유는 테두리 버튼으로 둔다
+const shareStyle = {
+  ...ghostButton,
+  fontSize: "0.76rem",
+  padding: "0.32rem 0.7rem",
+  whiteSpace: "nowrap",
+};
+const shareBusyStyle = { ...shareStyle, opacity: 0.6, cursor: "default" };
 
 const closeStyle = {
   ...ghostButton,

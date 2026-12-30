@@ -18,6 +18,8 @@ import {
 import { card, checkbox, colors, ghostButton, hint, label as labelStyle, primaryButton } from "../theme";
 import ComplexCompare from "./ComplexCompare";
 import KakaoLink from "./KakaoLink";
+import SharedReports from "./SharedReports";
+import { useShareReady } from "../shareReady";
 import LoadingBar from "./LoadingBar";
 import TargetForm from "./TargetForm";
 import VisitPlans, { todayYmd } from "./VisitPlans";
@@ -138,6 +140,8 @@ function MyPage({
     tabTouchedRef.current = true;
     setTab(key);
   };
+  // 보고서 공유(2026-12-30). 공유 표가 없으면 탭을 그리지 않는다
+  const shareReady = useShareReady();
   // 나란히 비교할 단지(관심 단지 카드에서 고른다) — 2~4개
   const [picked, setPicked] = useState([]);
   const [comparing, setComparing] = useState(false);
@@ -455,6 +459,7 @@ function MyPage({
           ...(reviewReady ? [["review", "임장 기록", reviews.length]] : []),
           ["favorite", "관심 단지", favorites.length],
           ["recent", "최근 본", recent.length],
+          ...(shareReady ? [["share", "공유", 0]] : []),
         ].map(([key, text, count]) => (
           <button
             key={key}
@@ -651,6 +656,20 @@ function MyPage({
               </button>
             ))}
           </div>
+        </section>
+      )}
+
+      {/*
+        공유한 보고서(2026-12-30). 링크는 끌 때까지 열려 있어 **무엇을 열어 두었는지 보고 끌 자리**가
+        필요하다. 목록은 `SharedReports` 가 스스로 받아 온다(공유 표가 없는 DB 에서 그 호출만 빼려고).
+      */}
+      {tab === "share" && shareReady && (
+        <section style={sectionStyle}>
+          <div style={sectionHeadStyle}>
+            <h2 style={sectionTitleStyle}>공유한 보고서</h2>
+            <span style={hintStyle}>링크를 받은 사람은 로그인 없이 봅니다. 끄면 다시 켤 수 없습니다.</span>
+          </div>
+          <SharedReports reloadKey={reloadKey} />
         </section>
       )}
 

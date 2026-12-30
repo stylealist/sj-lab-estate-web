@@ -43,6 +43,7 @@ import MyPage from "./components/MyPage";
 import MinePopover from "./components/MinePopover";
 import { todayYmd } from "./components/DateCalendar";
 import { colors } from "./theme";
+import { publishShareReady } from "./shareReady";
 import LoadingBar from "./components/LoadingBar";
 import About from "./components/About";
 import Contact from "./components/Contact";
@@ -574,9 +575,12 @@ function App() {
         setReviewExtraReady(Boolean(info && info.review_extra_ready));
         setReviewAskingReady(Boolean(info && info.review_asking_ready));
         setPlanReady(Boolean(info && info.plan_ready));
+        // 보고서 공유(2026-12-30) — 버튼이 서너 겹 아래에 있어 props 대신 `shareReady.js` 로 알린다
+        publishShareReady(Boolean(info && info.share_ready));
         setMemberStatusKnown(true);
       })
       .catch(() => {
+        publishShareReady(false);
         setMemberStatusKnown(true);
         setMemberReady(false);
         setTargetReady(false);
